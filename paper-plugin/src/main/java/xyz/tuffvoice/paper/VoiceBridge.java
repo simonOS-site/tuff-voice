@@ -203,7 +203,7 @@ public final class VoiceBridge implements VoicechatPlugin {
                     .setName(groupName.trim())
                     .setType(Group.Type.NORMAL)
                     .setPersistent(false)
-                    .setHidden(true)
+                    .setHidden(false)
                     .build();
             connection.setGroup(group);
             groupOwners.put(group.getId(), owner.getUniqueId());

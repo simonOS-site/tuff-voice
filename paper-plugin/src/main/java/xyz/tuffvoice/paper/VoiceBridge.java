@@ -2,59 +2,133 @@ package xyz.tuffvoice.paper;
 
 import de.maxhenkel.voicechat.api.VoicechatApi;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
+import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.VoicechatConnection;
+import de.maxhenkel.voicechat.api.audiolistener.PlayerAudioListener;
+import de.maxhenkel.voicechat.api.audiosender.AudioSender;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
-import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
+import de.maxhenkel.voicechat.api.events.PlayerDisconnectedEvent;
+import de.maxhenkel.voicechat.api.packets.SoundPacket;
+import org.bukkit.entity.Player;
 
+import java.nio.ByteBuffer;
+import java.security.SecureRandom;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/**
- * Initial SVC API integration.
- *
- * This registers correctly with the SVC plugin API and observes Java microphone
- * packets. The gateway transport and reverse audio path are deliberately not
- * enabled until pairing, TLS, codec framing and server-side proximity checks
- * are implemented together.
- */
 public final class VoiceBridge implements VoicechatPlugin {
     private final TuffVoicePlugin plugin;
     private final AtomicBoolean active = new AtomicBoolean(true);
-    private volatile VoicechatApi api;
+    private final SecureRandom random = new SecureRandom();
+    private final Map<UUID, AudioSender> senders = new ConcurrentHashMap<>();
+    private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
+    private volatile VoicechatServerApi api;
+    private final VoiceGateway gateway;
 
     public VoiceBridge(TuffVoicePlugin plugin) {
         this.plugin = plugin;
+        this.gateway = new VoiceGateway(plugin, this);
+        this.gateway.connect();
     }
 
     @Override
-    public String getPluginId() {
-        return "tuff_voice";
-    }
+    public String getPluginId() { return "tuff_voice"; }
 
     @Override
-    public void initialize(VoicechatApi api) {
-        this.api = api;
+    public void initialize(VoicechatApi voicechatApi) {
+        if (!(voicechatApi instanceof VoicechatServerApi serverApi)) {
+            plugin.getLogger().severe("Simple Voice Chat server API unavailable.");
+            return;
+        }
+        this.api = serverApi;
         plugin.getLogger().info("Simple Voice Chat API initialized.");
     }
 
     @Override
     public void registerEvents(EventRegistration registration) {
-        registration.registerEvent(MicrophonePacketEvent.class, event -> {
-            if (!active.get() || event.getSenderConnection() == null) {
-                return;
-            }
+        registration.registerEvent(PlayerDisconnectedEvent.class, event -> removePlayer(event.getPlayerUuid()));
+    }
 
-            // The event contains the Java player's Opus frame. Do not forward it
-            // until an authenticated gateway session is available.
-            byte[] opusFrame = event.getPacket().getOpusEncodedData();
-            if (opusFrame == null || opusFrame.length == 0) {
-                return;
-            }
-            // TODO: publish frame to the authenticated gateway with UUID,
-            // sequence number, and server-authoritative proximity metadata.
-        });
+    public String createPairing(Player player) {
+        VoicechatServerApi serverApi = api;
+        if (serverApi == null) throw new IllegalStateException("Simple Voice Chat is not ready.");
+        if (!gateway.isConnected()) throw new IllegalStateException("Tuff Voice gateway is not connected.");
+
+        UUID uuid = player.getUniqueId();
+        removePlayer(uuid);
+
+        VoicechatConnection connection = serverApi.getConnectionOf(uuid);
+        if (connection == null) throw new IllegalStateException("No Simple Voice Chat connection exists for this player yet.");
+
+        AudioSender sender = serverApi.createAudioSender(connection);
+        if (!serverApi.registerAudioSender(sender)) {
+            throw new IllegalStateException("Could not register browser microphone. This player may already have a voice client connected.");
+        }
+
+        PlayerAudioListener listener = serverApi.playerAudioListenerBuilder()
+                .setPlayer(uuid)
+                .setPacketListener(packet -> forwardToBrowser(uuid, packet))
+                .build();
+
+        if (!serverApi.registerAudioListener(listener)) {
+            serverApi.unregisterAudioSender(sender);
+            throw new IllegalStateException("Could not register the browser audio listener.");
+        }
+
+        senders.put(uuid, sender);
+        listeners.put(uuid, listener);
+
+        String code = String.format("%06d", random.nextInt(1_000_000));
+        gateway.registerPair(code, uuid);
+        return code;
+    }
+
+    private void forwardToBrowser(UUID targetPlayer, SoundPacket packet) {
+        if (!active.get() || packet == null) return;
+        byte[] opus = packet.getOpusEncodedData();
+        if (opus == null || opus.length == 0 || opus.length > 4096) return;
+        ByteBuffer buffer = ByteBuffer.allocate(32 + opus.length);
+        putUuid(buffer, targetPlayer);
+        putUuid(buffer, packet.getSender());
+        buffer.put(opus);
+        gateway.sendBinary(buffer.array());
+    }
+
+    public void acceptBrowserFrame(byte[] frame) {
+        if (!active.get() || frame == null || frame.length < 17 || frame.length > 4112) return;
+        ByteBuffer buffer = ByteBuffer.wrap(frame);
+        UUID target = getUuid(buffer);
+        byte[] opus = new byte[buffer.remaining()];
+        buffer.get(opus);
+        AudioSender sender = senders.get(target);
+        if (sender != null && sender.canSend()) sender.send(opus);
+    }
+
+    public void removePlayer(UUID uuid) {
+        VoicechatServerApi serverApi = api;
+        AudioSender sender = senders.remove(uuid);
+        PlayerAudioListener listener = listeners.remove(uuid);
+        if (serverApi != null) {
+            if (sender != null) serverApi.unregisterAudioSender(sender);
+            if (listener != null) serverApi.unregisterAudioListener(listener);
+        }
     }
 
     public void shutdown() {
         active.set(false);
+        for (UUID uuid : senders.keySet()) removePlayer(uuid);
+        gateway.close();
         api = null;
+    }
+
+    static void putUuid(ByteBuffer buffer, UUID uuid) {
+        buffer.putLong(uuid.getMostSignificantBits());
+        buffer.putLong(uuid.getLeastSignificantBits());
+    }
+
+    static UUID getUuid(ByteBuffer buffer) {
+        return new UUID(buffer.getLong(), buffer.getLong());
     }
 }

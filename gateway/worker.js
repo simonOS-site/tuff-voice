@@ -39,12 +39,28 @@ export class VoiceRoom {
     if (role === "client") {
       const code = (url.searchParams.get("code") || "").trim();
       if (!/^\d{6}$/.test(code)) return new Response("Invalid pairing code", { status: 400 });
+      const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+      const rateKey = "attempts:" + clientIp;
+      const now = Date.now();
+      const attempts = await this.state.storage.get(rateKey);
+      if (attempts && attempts.resetAt > now && attempts.count >= 10) {
+        return new Response("Too many invalid pairing attempts. Try again in a minute.", {
+          status: 429,
+          headers: { "Retry-After": String(Math.ceil((attempts.resetAt - now) / 1000)) }
+        });
+      }
       const record = await this.state.storage.get("pair:" + code);
-      if (!record || record.expiresAt < Date.now()) {
+      if (!record || record.expiresAt < now) {
+        const next = attempts && attempts.resetAt > now
+          ? { count: attempts.count + 1, resetAt: attempts.resetAt }
+          : { count: 1, resetAt: now + 60_000 };
+        await this.state.storage.put(rateKey, next);
+        await this.state.storage.setAlarm?.(now + 60_000);
         await this.state.storage.delete("pair:" + code);
         return new Response("Pairing code expired or invalid", { status: 410 });
       }
       await this.state.storage.delete("pair:" + code);
+      await this.state.storage.delete(rateKey);
       attachment.uuid = record.uuid;
     }
 

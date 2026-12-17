@@ -13,6 +13,8 @@ let processor = null;
 let muted = false;
 let timestamp = 0;
 let pendingSamples = [];
+const encodedQueue = [];
+let sendTimer = null;
 const decoders = new Map();
 
 function status(message) { statusNode.textContent = message; }
@@ -63,6 +65,11 @@ async function start() {
           error: error => status("Audio encoder error: " + error.message)
         });
         encoder.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 1, bitrate: 24000 });
+        sendTimer = setInterval(() => {
+          if (!muted && socket && socket.readyState === WebSocket.OPEN && encodedQueue.length) {
+            socket.send(encodedQueue.shift());
+          }
+        }, 20);
         const source = context.createMediaStreamSource(stream);
         processor = context.createScriptProcessor(4096, 1, 1);
         source.connect(processor);
@@ -145,6 +152,8 @@ function cleanupMedia() {
   for (const decoder of decoders.values()) { try { decoder.close(); } catch {} }
   decoders.clear();
   pendingSamples = [];
+  encodedQueue.length = 0;
+  if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
   timestamp = 0;
 }
 
@@ -163,5 +172,6 @@ muteButton.addEventListener("click", () => {
   status(muted ? "Microphone muted." : "Microphone live.");
 });
 disconnectButton.addEventListener("click", disconnect);
+window.addEventListener("pagehide", disconnect);
 const initialCode = new URLSearchParams(location.search).get("code");
 if (initialCode) codeInput.value = initialCode;

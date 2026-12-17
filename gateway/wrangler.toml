@@ -1,0 +1,11 @@
+name = "tuff-voice-gateway"
+main = "worker.js"
+compatibility_date = "2026-12-17"
+
+[[durable_objects.bindings]]
+name = "VOICE_ROOM"
+class_name = "VoiceRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VoiceRoom"]

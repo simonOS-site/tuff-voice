@@ -10,6 +10,7 @@ let stream = null;
 let context = null;
 let encoder = null;
 let processor = null;
+let silentGain = null;
 let muted = false;
 let timestamp = 0;
 let pendingSamples = [];
@@ -41,6 +42,8 @@ async function start() {
     return;
   }
   connectButton.disabled = true;
+  muted = false;
+  muteButton.textContent = "Mute mic";
   status("Connecting to Tuff Voice…");
 
   try {
@@ -72,8 +75,11 @@ async function start() {
         }, 20);
         const source = context.createMediaStreamSource(stream);
         processor = context.createScriptProcessor(4096, 1, 1);
+        silentGain = context.createGain();
+        silentGain.gain.value = 0;
         source.connect(processor);
-        processor.connect(context.destination);
+        processor.connect(silentGain);
+        silentGain.connect(context.destination);
         processor.onaudioprocess = event => {
           if (muted || !encoder || encoder.state !== "configured") return;
           const input = event.inputBuffer.getChannelData(0);
@@ -106,7 +112,7 @@ async function start() {
     };
     socket.onerror = () => status("Voice connection error. Check the code and try again.");
     socket.onclose = event => {
-      if (event.code !== 1000) status("Voice connection closed. Run /tuffvoice again for a new code.");
+      if (event.code !== 1000) status("Voice connection closed. Run /voice again for a new code.");
       cleanupMedia();
       setConnected(false);
     };
@@ -119,9 +125,9 @@ async function start() {
 function playFrame(frame) {
   if (frame.length < 17 || !context) return;
   const speaker = uuidFromBytes(frame.slice(0, 16));
-  let decoder = decoders.get(speaker);
-  if (!decoder) {
-    decoder = new AudioDecoder({
+  let state = decoders.get(speaker);
+  if (!state) {
+    const decoder = new AudioDecoder({
       output: audioData => {
         const buffer = context.createBuffer(audioData.numberOfChannels, audioData.numberOfFrames, audioData.sampleRate);
         for (let c = 0; c < audioData.numberOfChannels; c++) {
@@ -138,18 +144,21 @@ function playFrame(frame) {
       error: () => status("Incoming audio decode failed.")
     });
     decoder.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 1 });
-    decoders.set(speaker, decoder);
+    state = { decoder, timestamp: 0 };
+    decoders.set(speaker, state);
   }
   const opus = frame.slice(16);
-  decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: Date.now() * 1000, data: opus }));
+  state.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: state.timestamp, data: opus }));
+  state.timestamp += 20000;
 }
 
 function cleanupMedia() {
   if (processor) { processor.disconnect(); processor = null; }
+  if (silentGain) { silentGain.disconnect(); silentGain = null; }
   if (encoder) { try { encoder.close(); } catch {} encoder = null; }
   if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }
   if (context) { context.close(); context = null; }
-  for (const decoder of decoders.values()) { try { decoder.close(); } catch {} }
+  for (const state of decoders.values()) { try { state.decoder.close(); } catch {} }
   decoders.clear();
   pendingSamples = [];
   encodedQueue.length = 0;

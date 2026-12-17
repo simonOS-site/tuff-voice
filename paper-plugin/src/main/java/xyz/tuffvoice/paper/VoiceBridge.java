@@ -201,7 +201,7 @@ public final class VoiceBridge implements VoicechatPlugin {
         try {
             Group group = serverApi.groupBuilder()
                     .setName(groupName.trim())
-                    .setType(Group.Type.ISOLATED)
+                    .setType(Group.Type.NORMAL)
                     .setPersistent(false)
                     .setHidden(true)
                     .build();

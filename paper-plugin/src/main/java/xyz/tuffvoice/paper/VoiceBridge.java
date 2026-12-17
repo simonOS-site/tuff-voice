@@ -2,6 +2,7 @@ package xyz.tuffvoice.paper;
 
 import de.maxhenkel.voicechat.api.VoicechatApi;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
+import de.maxhenkel.voicechat.api.Group;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
 import de.maxhenkel.voicechat.api.audiosender.AudioSender;
@@ -29,6 +30,7 @@ public final class VoiceBridge implements VoicechatPlugin {
     // Entity channels are retained only as a fallback for the Java-only dev simulator.
     private final Map<UUID, EntityAudioChannel> devFallbackChannels = new ConcurrentHashMap<>();
     private final Map<UUID, AudioSender> audioSenders = new ConcurrentHashMap<>();
+    private final Map<UUID, Group> ownedGroups = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> devPairings = ConcurrentHashMap.newKeySet();
@@ -184,6 +186,48 @@ public final class VoiceBridge implements VoicechatPlugin {
             }
             plugin.updateMicStatus(uuid, "connecting");
         });
+    }
+
+    public boolean createGroup(Player owner, String groupName) {
+        VoicechatServerApi serverApi = api;
+        if (serverApi == null || groupName == null || groupName.isBlank()) return false;
+        VoicechatConnection connection = serverApi.getConnectionOf(owner.getUniqueId());
+        if (connection == null || !connection.isInstalled()) return false;
+        Group existing = ownedGroups.get(owner.getUniqueId());
+        if (existing != null && serverApi.getGroup(existing.getId()) != null) return false;
+        try {
+            Group group = serverApi.groupBuilder()
+                    .setName(groupName.trim())
+                    .setType(Group.Type.ISOLATED)
+                    .setPersistent(false)
+                    .build();
+            connection.setGroup(group);
+            ownedGroups.put(owner.getUniqueId(), group);
+            return true;
+        } catch (IllegalStateException exception) {
+            plugin.getLogger().warning("Could not create voice group: " + exception.getMessage());
+            return false;
+        }
+    }
+
+    public boolean inviteBedrock(Player owner, Player target) {
+        VoicechatServerApi serverApi = api;
+        if (serverApi == null || target == null || !audioSenders.containsKey(target.getUniqueId())) return false;
+        Group group = ownedGroups.get(owner.getUniqueId());
+        if (group == null || serverApi.getGroup(group.getId()) == null) return false;
+        VoicechatConnection targetConnection = serverApi.getConnectionOf(target.getUniqueId());
+        if (targetConnection == null || targetConnection.isInstalled()) return false;
+        targetConnection.setGroup(group);
+        return true;
+    }
+
+    public boolean leaveGroup(Player player) {
+        VoicechatServerApi serverApi = api;
+        if (serverApi == null) return false;
+        VoicechatConnection connection = serverApi.getConnectionOf(player.getUniqueId());
+        if (connection == null || !connection.isInGroup()) return false;
+        connection.setGroup(null);
+        return true;
     }
 
     public void onBrowserMicStatus(UUID uuid, String status) {

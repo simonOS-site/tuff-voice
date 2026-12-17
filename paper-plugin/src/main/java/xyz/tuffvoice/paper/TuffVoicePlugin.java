@@ -22,32 +22,68 @@ public final class TuffVoicePlugin extends JavaPlugin {
         }
         voiceBridge = new VoiceBridge(this);
         service.registerPlugin(voiceBridge);
-        getLogger().info("Registered with Simple Voice Chat. Run /tuffvoice in-game to pair a browser client.");
+        getLogger().info("Registered with Simple Voice Chat. Players can use /voice to pair a browser client.");
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!command.getName().equalsIgnoreCase("tuffvoice")) return false;
-        if (!(sender instanceof Player player)) {
-            sender.sendMessage("This command must be run in-game.");
+        String name = command.getName().toLowerCase();
+
+        if (name.equals("bsv")) {
+            if (!sender.hasPermission("tuffvoice.use")) {
+                sender.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
+                return true;
+            }
+            if (args.length == 1 && args[0].equalsIgnoreCase("help")) {
+                sendHelp(sender);
+            } else {
+                sender.sendMessage(ChatColor.YELLOW + "Usage: " + ChatColor.WHITE + "/bsv help");
+                sender.sendMessage(ChatColor.GRAY + "Use /bsv help for Bedrock voice chat instructions.");
+            }
             return true;
         }
-        if (!player.hasPermission("tuffvoice.use")) {
-            player.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
+
+        if (name.equals("voice")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("This command must be run in-game.");
+                return true;
+            }
+            if (!player.hasPermission("tuffvoice.use")) {
+                player.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
+                return true;
+            }
+            if (args.length > 0 && args[0].equalsIgnoreCase("help")) {
+                sendHelp(player);
+                return true;
+            }
+            if (voiceBridge == null) {
+                player.sendMessage(ChatColor.RED + "Tuff Voice is not ready.");
+                return true;
+            }
+            try {
+                String code = voiceBridge.createPairing(player);
+                player.sendMessage(ChatColor.GREEN + "Tuff Voice pairing code: " + ChatColor.WHITE + ChatColor.BOLD + code);
+                player.sendMessage(ChatColor.GRAY + "Open https://tuff-voice.pages.dev/connect and enter this code within 5 minutes.");
+            } catch (IllegalStateException e) {
+                player.sendMessage(ChatColor.RED + e.getMessage());
+            }
             return true;
         }
-        if (voiceBridge == null) {
-            player.sendMessage(ChatColor.RED + "Tuff Voice is not ready.");
-            return true;
-        }
-        try {
-            String code = voiceBridge.createPairing(player);
-            player.sendMessage(ChatColor.GREEN + "Tuff Voice pairing code: " + ChatColor.WHITE + ChatColor.BOLD + code);
-            player.sendMessage(ChatColor.GRAY + "Open https://tuff-voice.pages.dev/connect and enter this code within 5 minutes.");
-        } catch (IllegalStateException e) {
-            player.sendMessage(ChatColor.RED + e.getMessage());
-        }
-        return true;
+        return false;
+    }
+
+    private void sendHelp(CommandSender sender) {
+        sender.sendMessage(ChatColor.GREEN + "" + ChatColor.BOLD + "--- TUFF VOICE HELP ---");
+        sender.sendMessage(ChatColor.GOLD + "Bedrock players:");
+        sender.sendMessage(ChatColor.WHITE + "1. Join Tuff SMP on Bedrock.");
+        sender.sendMessage(ChatColor.WHITE + "2. Run " + ChatColor.GREEN + "/voice" + ChatColor.WHITE + " in-game to get a one-time code.");
+        sender.sendMessage(ChatColor.WHITE + "3. Open " + ChatColor.AQUA + "https://tuff-voice.pages.dev/connect");
+        sender.sendMessage(ChatColor.WHITE + "4. Enter the code and allow microphone access.");
+        sender.sendMessage(ChatColor.WHITE + "5. Use the website controls to mute or disconnect.");
+        sender.sendMessage(ChatColor.GOLD + "Java players:");
+        sender.sendMessage(ChatColor.WHITE + "Use the Simple Voice Chat mod as usual.");
+        sender.sendMessage(ChatColor.GRAY + "Pairing codes expire after 5 minutes and can only be used once.");
+        sender.sendMessage(ChatColor.GRAY + "Commands: /bsv help | /voice");
     }
 
     @Override

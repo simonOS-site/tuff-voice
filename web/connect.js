@@ -1,4 +1,4 @@
-const GATEWAY = "wss://REPLACE_WITH_TUFF_VOICE_WORKER.workers.dev";
+const GATEWAY = "wss://tuff-voice-gateway.salesian.workers.dev";
 const codeInput = document.querySelector("#pairCode");
 const connectButton = document.querySelector("#connect");
 const muteButton = document.querySelector("#mute");

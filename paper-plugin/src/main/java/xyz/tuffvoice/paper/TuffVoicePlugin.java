@@ -82,6 +82,48 @@ public final class TuffVoicePlugin extends JavaPlugin {
                 player.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
                 return true;
             }
+            if (args.length > 0 && args[0].equalsIgnoreCase("group")) {
+                if (voiceBridge == null) {
+                    player.sendMessage(ChatColor.RED + "Tuff Voice is not ready.");
+                    return true;
+                }
+                if (args.length >= 2 && args[1].equalsIgnoreCase("create")) {
+                    if (args.length < 3) {
+                        player.sendMessage(ChatColor.YELLOW + "Usage: /voice group create <name>");
+                        return true;
+                    }
+                    String groupName = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
+                    if (voiceBridge.createGroup(player, groupName)) {
+                        player.sendMessage(ChatColor.GREEN + "Voice group created. Invite paired Bedrock players with /voice group invite <player>.");
+                    } else {
+                        player.sendMessage(ChatColor.RED + "Could not create a group. Make sure Simple Voice Chat is connected and you do not already own an active group.");
+                    }
+                    return true;
+                }
+                if (args.length == 3 && args[1].equalsIgnoreCase("invite")) {
+                    Player target = getServer().getPlayerExact(args[2]);
+                    if (target == null) {
+                        player.sendMessage(ChatColor.RED + "That player is not online.");
+                    } else if (voiceBridge.inviteBedrock(player, target)) {
+                        player.sendMessage(ChatColor.GREEN + "Invited " + target.getName() + " to your voice group.");
+                        target.sendMessage(ChatColor.GREEN + "You were added to " + player.getName() + "'s voice group.");
+                    } else {
+                        player.sendMessage(ChatColor.RED + "Could not invite them. They must be paired with Tuff Voice, and you must own an active group.");
+                    }
+                    return true;
+                }
+                if (args.length == 2 && args[1].equalsIgnoreCase("leave")) {
+                    player.sendMessage(voiceBridge.leaveGroup(player)
+                            ? ChatColor.GREEN + "You left your voice group."
+                            : ChatColor.RED + "You are not currently in a voice group.");
+                    return true;
+                }
+                player.sendMessage(ChatColor.YELLOW + "Voice group commands:");
+                player.sendMessage(ChatColor.WHITE + "/voice group create <name>");
+                player.sendMessage(ChatColor.WHITE + "/voice group invite <player>");
+                player.sendMessage(ChatColor.WHITE + "/voice group leave");
+                return true;
+            }
             if (args.length > 0 && args[0].equalsIgnoreCase("dev")) {
                 if (!getConfig().getBoolean("dev-mode.enabled", true) || !player.isOp()) {
                     player.sendMessage(ChatColor.RED + "Development pairing is disabled or you are not an operator.");
@@ -154,6 +196,7 @@ public final class TuffVoicePlugin extends JavaPlugin {
         sender.sendMessage(ChatColor.GRAY + "Bedrock microphone status appears beside their name in the player list.");
         sender.sendMessage(ChatColor.GRAY + "Pairing codes expire after 5 minutes and can only be used once.");
         sender.sendMessage(ChatColor.GRAY + "Commands: /bsv help | /voice");
+        sender.sendMessage(ChatColor.GRAY + "Voice groups: /voice group create <name>, /voice group invite <player>, /voice group leave");
         sender.sendMessage(ChatColor.DARK_PURPLE + "Operators: /voice dev 32342 (test browser as Bedrock)");
     }
 

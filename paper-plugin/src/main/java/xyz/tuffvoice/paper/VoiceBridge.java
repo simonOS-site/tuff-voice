@@ -32,6 +32,7 @@ public final class VoiceBridge implements VoicechatPlugin {
     private final Map<UUID, AudioSender> audioSenders = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> groupOwners = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> pendingInvites = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> pendingJoinRequests = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> devPairings = ConcurrentHashMap.newKeySet();
@@ -266,6 +267,35 @@ public final class VoiceBridge implements VoicechatPlugin {
         return true;
     }
 
+    public boolean requestJoin(Player player, String groupName) {
+        VoicechatServerApi serverApi = api;
+        Group group = findGroup(groupName);
+        if (serverApi == null || group == null || serverApi.getConnectionOf(player.getUniqueId()) == null) return false;
+        pendingJoinRequests.put(player.getUniqueId(), group.getId());
+        Player owner = Bukkit.getPlayer(groupOwners.get(group.getId()));
+        if (owner != null) {
+            owner.sendMessage("§e" + player.getName() + " requested to join " + group.getName() + ".");
+            owner.sendMessage("§7Use /voice group approve " + player.getName() + " " + group.getName()
+                    + " or /voice group reject " + player.getName() + ".");
+        }
+        return true;
+    }
+
+    public boolean reviewJoinRequest(Player owner, Player target, String groupName, boolean approve) {
+        VoicechatServerApi serverApi = api;
+        Group group = findGroup(groupName);
+        if (serverApi == null || group == null || target == null
+                || !owner.getUniqueId().equals(groupOwners.get(group.getId()))
+                || !group.getId().equals(pendingJoinRequests.get(target.getUniqueId()))) return false;
+        pendingJoinRequests.remove(target.getUniqueId());
+        if (!approve) return true;
+        VoicechatConnection connection = serverApi.getConnectionOf(target.getUniqueId());
+        if (connection == null) return false;
+        connection.setGroup(group);
+        target.sendMessage("§aYour request to join " + group.getName() + " was approved.");
+        return true;
+    }
+
     public boolean leaveGroup(Player player) {
         VoicechatServerApi serverApi = api;
         if (serverApi == null) return false;
@@ -298,6 +328,7 @@ public final class VoiceBridge implements VoicechatPlugin {
         }
         groupOwners.remove(group.getId());
         pendingInvites.entrySet().removeIf(entry -> group.getId().equals(entry.getValue()));
+        pendingJoinRequests.entrySet().removeIf(entry -> group.getId().equals(entry.getValue()));
         return true;
     }
 

@@ -308,7 +308,7 @@ public final class VoiceBridge implements VoicechatPlugin {
                 // Connection handles must not be retained after the API call.
                 VoicechatConnection connection = serverApi.getConnectionOf(uuid);
                 if (connection != null && !connection.isInstalled()) {
-                    connection.setMuted("muted".equals(status));
+                    serverApi.setForceMuted(this, uuid, "muted".equals(status));
                 }
             }
             plugin.updateMicStatus(uuid, status);
@@ -346,7 +346,7 @@ public final class VoiceBridge implements VoicechatPlugin {
             VoicechatConnection connection = serverApi.getConnectionOf(uuid);
             if (connection != null && !connection.isInstalled()) {
                 connection.setConnected(false);
-                connection.setMuted(false);
+                serverApi.setForceMuted(this, uuid, false);
             }
         }
 

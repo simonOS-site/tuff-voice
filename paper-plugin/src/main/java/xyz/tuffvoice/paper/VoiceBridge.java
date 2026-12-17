@@ -30,7 +30,8 @@ public final class VoiceBridge implements VoicechatPlugin {
     // Entity channels are retained only as a fallback for the Java-only dev simulator.
     private final Map<UUID, EntityAudioChannel> devFallbackChannels = new ConcurrentHashMap<>();
     private final Map<UUID, AudioSender> audioSenders = new ConcurrentHashMap<>();
-    private final Map<UUID, Group> ownedGroups = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> groupOwners = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> pendingInvites = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> devPairings = ConcurrentHashMap.newKeySet();
@@ -188,36 +189,80 @@ public final class VoiceBridge implements VoicechatPlugin {
         });
     }
 
-    public boolean createGroup(Player owner, String groupName) {
+    public Group createGroup(Player owner, String groupName) {
         VoicechatServerApi serverApi = api;
-        if (serverApi == null || groupName == null || groupName.isBlank()) return false;
+        if (serverApi == null || groupName == null || groupName.isBlank() || groupName.length() > 32) return null;
         VoicechatConnection connection = serverApi.getConnectionOf(owner.getUniqueId());
-        if (connection == null || !connection.isInstalled()) return false;
-        Group existing = ownedGroups.get(owner.getUniqueId());
-        if (existing != null && serverApi.getGroup(existing.getId()) != null) return false;
+        if (connection == null || !connection.isInstalled()) return null;
         try {
             Group group = serverApi.groupBuilder()
                     .setName(groupName.trim())
                     .setType(Group.Type.ISOLATED)
                     .setPersistent(false)
+                    .setHidden(true)
                     .build();
             connection.setGroup(group);
-            ownedGroups.put(owner.getUniqueId(), group);
-            return true;
+            groupOwners.put(group.getId(), owner.getUniqueId());
+            return group;
         } catch (IllegalStateException exception) {
             plugin.getLogger().warning("Could not create voice group: " + exception.getMessage());
-            return false;
+            return null;
         }
     }
 
-    public boolean inviteBedrock(Player owner, Player target) {
+    public java.util.List<Group> listGroups() {
         VoicechatServerApi serverApi = api;
-        if (serverApi == null || target == null || !audioSenders.containsKey(target.getUniqueId())) return false;
-        Group group = ownedGroups.get(owner.getUniqueId());
-        if (group == null || serverApi.getGroup(group.getId()) == null) return false;
+        if (serverApi == null) return java.util.List.of();
+        return serverApi.getGroups().stream()
+                .filter(group -> groupOwners.containsKey(group.getId()))
+                .toList();
+    }
+
+    public Group findGroup(String name) {
+        if (name == null) return null;
+        return listGroups().stream().filter(group -> group.getName().equalsIgnoreCase(name)).findFirst().orElse(null);
+    }
+
+    public boolean invite(Player owner, Player target, String groupName) {
+        VoicechatServerApi serverApi = api;
+        if (serverApi == null || target == null) return false;
+        Group group = findGroup(groupName);
+        if (group == null || !owner.getUniqueId().equals(groupOwners.get(group.getId()))) return false;
         VoicechatConnection targetConnection = serverApi.getConnectionOf(target.getUniqueId());
-        if (targetConnection == null || targetConnection.isInstalled()) return false;
-        targetConnection.setGroup(group);
+        if (targetConnection == null) return false;
+        pendingInvites.put(target.getUniqueId(), group.getId());
+        return true;
+    }
+
+    public Group pendingInvite(Player player) {
+        VoicechatServerApi serverApi = api;
+        if (serverApi == null) return null;
+        UUID groupId = pendingInvites.get(player.getUniqueId());
+        return groupId == null ? null : serverApi.getGroup(groupId);
+    }
+
+    public boolean acceptInvite(Player player) {
+        VoicechatServerApi serverApi = api;
+        Group group = pendingInvite(player);
+        if (serverApi == null || group == null) return false;
+        VoicechatConnection connection = serverApi.getConnectionOf(player.getUniqueId());
+        if (connection == null) return false;
+        connection.setGroup(group);
+        pendingInvites.remove(player.getUniqueId());
+        return true;
+    }
+
+    public boolean declineInvite(Player player) {
+        return pendingInvites.remove(player.getUniqueId()) != null;
+    }
+
+    public boolean joinGroup(Player player, String groupName) {
+        VoicechatServerApi serverApi = api;
+        Group group = findGroup(groupName);
+        if (serverApi == null || group == null) return false;
+        VoicechatConnection connection = serverApi.getConnectionOf(player.getUniqueId());
+        if (connection == null) return false;
+        connection.setGroup(group);
         return true;
     }
 
@@ -227,6 +272,32 @@ public final class VoiceBridge implements VoicechatPlugin {
         VoicechatConnection connection = serverApi.getConnectionOf(player.getUniqueId());
         if (connection == null || !connection.isInGroup()) return false;
         connection.setGroup(null);
+        return true;
+    }
+
+    public boolean kickMember(Player owner, Player target, String groupName) {
+        VoicechatServerApi serverApi = api;
+        Group group = findGroup(groupName);
+        if (serverApi == null || group == null || !owner.getUniqueId().equals(groupOwners.get(group.getId()))) return false;
+        VoicechatConnection targetConnection = serverApi.getConnectionOf(target.getUniqueId());
+        if (targetConnection == null || !targetConnection.isInGroup()
+                || !group.getId().equals(targetConnection.getGroup().getId())) return false;
+        targetConnection.setGroup(null);
+        return true;
+    }
+
+    public boolean disbandGroup(Player owner, String groupName) {
+        VoicechatServerApi serverApi = api;
+        Group group = findGroup(groupName);
+        if (serverApi == null || group == null || !owner.getUniqueId().equals(groupOwners.get(group.getId()))) return false;
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            VoicechatConnection connection = serverApi.getConnectionOf(online.getUniqueId());
+            if (connection != null && connection.isInGroup() && group.getId().equals(connection.getGroup().getId())) {
+                connection.setGroup(null);
+            }
+        }
+        groupOwners.remove(group.getId());
+        pendingInvites.entrySet().removeIf(entry -> group.getId().equals(entry.getValue()));
         return true;
     }
 

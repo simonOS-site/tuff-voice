@@ -7,8 +7,13 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
 public final class TuffVoicePlugin extends JavaPlugin {
     private VoiceBridge voiceBridge;
+    private final Map<UUID, String> originalTabNames = new ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
@@ -23,6 +28,29 @@ public final class TuffVoicePlugin extends JavaPlugin {
         voiceBridge = new VoiceBridge(this);
         service.registerPlugin(voiceBridge);
         getLogger().info("Registered with Simple Voice Chat. Players can use /voice to pair a browser client.");
+    }
+
+    public void updateMicStatus(UUID uuid, String status) {
+        Player player = getServer().getPlayer(uuid);
+        if (player == null) return;
+
+        if ("offline".equals(status)) {
+            String original = originalTabNames.remove(uuid);
+            if (original != null) player.setPlayerListName(original);
+            return;
+        }
+
+        originalTabNames.putIfAbsent(uuid, player.getPlayerListName() == null
+                ? player.getName() : player.getPlayerListName());
+
+        String icon = switch (status) {
+            case "live" -> ChatColor.GREEN + " 🎙";
+            case "muted" -> ChatColor.YELLOW + " 🔇";
+            case "connecting" -> ChatColor.GRAY + " …";
+            default -> "";
+        };
+        String base = originalTabNames.getOrDefault(uuid, player.getName());
+        player.setPlayerListName(base + icon);
     }
 
     @Override
@@ -91,6 +119,7 @@ public final class TuffVoicePlugin extends JavaPlugin {
         sender.sendMessage(ChatColor.WHITE + "5. Use the website controls to mute or disconnect.");
         sender.sendMessage(ChatColor.GOLD + "Java players:");
         sender.sendMessage(ChatColor.WHITE + "Use the Simple Voice Chat mod as usual.");
+        sender.sendMessage(ChatColor.GRAY + "Bedrock microphone status appears beside their name in the player list.");
         sender.sendMessage(ChatColor.GRAY + "Pairing codes expire after 5 minutes and can only be used once.");
         sender.sendMessage(ChatColor.GRAY + "Commands: /bsv help | /voice");
     }
@@ -98,5 +127,10 @@ public final class TuffVoicePlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         if (voiceBridge != null) voiceBridge.shutdown();
+        for (Map.Entry<UUID, String> entry : originalTabNames.entrySet()) {
+            Player player = getServer().getPlayer(entry.getKey());
+            if (player != null) player.setPlayerListName(entry.getValue());
+        }
+        originalTabNames.clear();
     }
 }

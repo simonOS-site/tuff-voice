@@ -20,6 +20,7 @@ final class VoiceGateway implements WebSocket.Listener {
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private volatile WebSocket socket;
     private final Map<String, CompletableFuture<Void>> pendingPairs = new ConcurrentHashMap<>();
+    private final StringBuilder textFragments = new StringBuilder();
 
     VoiceGateway(TuffVoicePlugin plugin, VoiceBridge bridge) {
         this.plugin = plugin;
@@ -89,48 +90,52 @@ final class VoiceGateway implements WebSocket.Listener {
 
     @Override
     public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-        String message = data.toString();
+        textFragments.append(data);
+        if (!last) {
+            webSocket.request(1);
+            return null;
+        }
+        String message = textFragments.toString();
+        textFragments.setLength(0);
+
         if (message.contains("\"type\":\"ready\"")) plugin.getLogger().info("Tuff Voice gateway session ready.");
         if (message.contains("\"type\":\"pair-registered\"")) {
-            String code = extractCode(message);
-            if (code != null) {
+            String code = extractValue(message, "code");
+            if (code != null && code.matches("\\d{6}")) {
                 CompletableFuture<Void> pending = pendingPairs.remove(code);
                 if (pending != null) pending.complete(null);
             }
-            plugin.getLogger().info("Tuff Voice pairing code registered.");
         }
         if (message.contains("\"type\":\"client-connected\"")) {
-            String value = extractUuid(message);
-            if (value != null) bridge.onBrowserConnected(UUID.fromString(value));
+            String value = extractValue(message, "uuid");
+            if (isUuid(value)) bridge.onBrowserConnected(UUID.fromString(value));
         }
         if (message.contains("\"type\":\"client-disconnected\"")) {
-            String value = extractUuid(message);
-            if (value != null) bridge.onBrowserDisconnected(UUID.fromString(value));
+            String value = extractValue(message, "uuid");
+            if (isUuid(value)) bridge.onBrowserDisconnected(UUID.fromString(value));
+        }
+        if (message.contains("\"type\":\"mic-status\"")) {
+            String value = extractValue(message, "uuid");
+            String status = extractValue(message, "status");
+            if (isUuid(value) && ("live".equals(status) || "muted".equals(status))) {
+                bridge.onBrowserMicStatus(UUID.fromString(value), status);
+            }
         }
         webSocket.request(1);
         return null;
     }
 
-    private String extractCode(String message) {
-        String key = "\"code\":\"";
+    private String extractValue(String message, String field) {
+        String key = "\"" + field + "\":\"";
         int start = message.indexOf(key);
         if (start < 0) return null;
         start += key.length();
         int end = message.indexOf('"', start);
-        if (end < 0) return null;
-        String code = message.substring(start, end);
-        return code.matches("\\d{6}") ? code : null;
+        return end < 0 ? null : message.substring(start, end);
     }
 
-    private String extractUuid(String message) {
-        String key = "\"uuid\":\"";
-        int start = message.indexOf(key);
-        if (start < 0) return null;
-        start += key.length();
-        int end = message.indexOf('"', start);
-        if (end < 0) return null;
-        String value = message.substring(start, end);
-        return value.matches("[0-9a-fA-F-]{36}") ? value : null;
+    private boolean isUuid(String value) {
+        return value != null && value.matches("[0-9a-fA-F-]{36}");
     }
 
     @Override

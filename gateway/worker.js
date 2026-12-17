@@ -125,7 +125,19 @@ export class VoiceRoom {
       return;
     }
 
-    if (attachment.role === "client" && typeof message !== "string") {
+    if (attachment.role === "client") {
+      if (typeof message === "string") {
+        let data;
+        try { data = JSON.parse(message); } catch { return; }
+        if (data.type === "mic-status" && (data.status === "live" || data.status === "muted") && attachment.uuid) {
+          const backend = this.state.getWebSockets("server")[0];
+          if (backend) {
+            try { backend.send(JSON.stringify({ type: "mic-status", uuid: attachment.uuid, status: data.status })); } catch {}
+          }
+        }
+        return;
+      }
+
       const server = this.state.getWebSockets("server")[0];
       if (!server || !attachment.uuid) return;
       const payload = this.toBytes(message);

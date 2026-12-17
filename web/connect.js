@@ -60,7 +60,7 @@ async function start() {
             if (!socket || socket.readyState !== WebSocket.OPEN || muted) return;
             const data = new Uint8Array(chunk.byteLength);
             chunk.copyTo(data);
-            socket.send(data);
+            if (!muted) encodedQueue.push(data);
           },
           error: error => status("Audio encoder error: " + error.message)
         });
@@ -168,6 +168,7 @@ function disconnect() {
 connectButton.addEventListener("click", start);
 muteButton.addEventListener("click", () => {
   muted = !muted;
+  if (muted) { encodedQueue.length = 0; pendingSamples = []; }
   muteButton.textContent = muted ? "Unmute mic" : "Mute mic";
   status(muted ? "Microphone muted." : "Microphone live.");
 });

@@ -18,6 +18,7 @@ import java.security.SecureRandom;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class VoiceBridge implements VoicechatPlugin {
@@ -54,7 +55,7 @@ public final class VoiceBridge implements VoicechatPlugin {
         registration.registerEvent(PlayerDisconnectedEvent.class, event -> removePlayer(event.getPlayerUuid()));
     }
 
-    public String createPairing(Player player) {
+    public CompletableFuture<String> createPairing(Player player) {
         VoicechatServerApi serverApi = api;
         if (serverApi == null) throw new IllegalStateException("Simple Voice Chat is not ready.");
         if (!gateway.isConnected()) throw new IllegalStateException("Tuff Voice gateway is not connected.");
@@ -88,21 +89,25 @@ public final class VoiceBridge implements VoicechatPlugin {
         listeners.put(uuid, listener);
 
         String code = String.format("%06d", random.nextInt(1_000_000));
-        try {
-            gateway.registerPair(code, uuid);
-        } catch (RuntimeException error) {
-            removePlayer(uuid);
-            throw new IllegalStateException("Could not register your pairing code with the voice gateway. Please try again.");
-        }
-
-        pairingTimeouts.put(uuid, Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (pairingTimeouts.remove(uuid) != null) {
-                removePlayer(uuid);
-                Player online = Bukkit.getPlayer(uuid);
-                if (online != null) online.sendMessage("§cTuff Voice pairing expired. Run /voice for a new code.");
-            }
-        }, 20L * 300));
-        return code;
+        CompletableFuture<String> result = new CompletableFuture<>();
+        gateway.registerPair(code, uuid).whenComplete((ignored, error) ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (error != null) {
+                        removePlayer(uuid);
+                        result.completeExceptionally(new IllegalStateException(
+                                "The gateway could not register your code. Please run /voice again."));
+                        return;
+                    }
+                    pairingTimeouts.put(uuid, Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                        if (pairingTimeouts.remove(uuid) != null) {
+                            removePlayer(uuid);
+                            Player online = Bukkit.getPlayer(uuid);
+                            if (online != null) online.sendMessage("§cTuff Voice pairing expired. Run /voice for a new code.");
+                        }
+                    }, 20L * 300));
+                    result.complete(code);
+                }));
+        return result;
     }
 
     private void forwardToBrowser(UUID targetPlayer, SoundPacket packet) {

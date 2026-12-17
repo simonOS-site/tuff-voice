@@ -88,12 +88,18 @@ public final class VoiceBridge implements VoicechatPlugin {
         listeners.put(uuid, listener);
 
         String code = String.format("%06d", random.nextInt(1_000_000));
-        gateway.registerPair(code, uuid);
+        try {
+            gateway.registerPair(code, uuid);
+        } catch (RuntimeException error) {
+            removePlayer(uuid);
+            throw new IllegalStateException("Could not register your pairing code with the voice gateway. Please try again.");
+        }
+
         pairingTimeouts.put(uuid, Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (pairingTimeouts.remove(uuid) != null) {
                 removePlayer(uuid);
                 Player online = Bukkit.getPlayer(uuid);
-                if (online != null) online.sendMessage("§cTuff Voice pairing expired. Run /tuffvoice again.");
+                if (online != null) online.sendMessage("§cTuff Voice pairing expired. Run /voice for a new code.");
             }
         }, 20L * 300));
         return code;

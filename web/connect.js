@@ -20,6 +20,12 @@ const decoders = new Map();
 
 function status(message) { statusNode.textContent = message; }
 
+function sendMicStatus(value) {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "mic-status", status: value }));
+  }
+}
+
 function setConnected(connected) {
   connectButton.disabled = connected;
   muteButton.disabled = !connected;
@@ -96,6 +102,7 @@ async function start() {
           }
         };
         setConnected(true);
+        sendMicStatus("live");
         status("Connected. Your microphone is live. Use Mute mic whenever you need.");
       } catch (error) {
         status("Microphone setup failed: " + error.message);
@@ -167,6 +174,7 @@ function cleanupMedia() {
 }
 
 function disconnect() {
+  sendMicStatus("offline");
   if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "User disconnected");
   socket = null;
   cleanupMedia();
@@ -178,6 +186,7 @@ connectButton.addEventListener("click", start);
 muteButton.addEventListener("click", () => {
   muted = !muted;
   if (muted) { encodedQueue.length = 0; pendingSamples = []; }
+  sendMicStatus(muted ? "muted" : "live");
   muteButton.textContent = muted ? "Unmute mic" : "Mute mic";
   status(muted ? "Microphone muted." : "Microphone live.");
 });

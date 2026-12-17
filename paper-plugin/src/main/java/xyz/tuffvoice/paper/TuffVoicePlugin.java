@@ -1,6 +1,10 @@
 package xyz.tuffvoice.paper;
 
 import de.maxhenkel.voicechat.api.BukkitVoicechatService;
+import org.bukkit.ChatColor;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class TuffVoicePlugin extends JavaPlugin {
@@ -9,26 +13,45 @@ public final class TuffVoicePlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        getLogger().info("Tuff Voice foundation loaded.");
-
-        BukkitVoicechatService service = getServer().getServicesManager()
-                .load(BukkitVoicechatService.class);
-
+        getLogger().info("Tuff Voice loading.");
+        BukkitVoicechatService service = getServer().getServicesManager().load(BukkitVoicechatService.class);
         if (service == null) {
-            getLogger().warning("Simple Voice Chat API not found. Java voice bridge is inactive.");
-            getLogger().warning("Install and enable the Simple Voice Chat Paper plugin.");
+            getLogger().severe("Simple Voice Chat API not found. Install the matching Simple Voice Chat Paper plugin.");
+            getServer().getPluginManager().disablePlugin(this);
             return;
         }
-
         voiceBridge = new VoiceBridge(this);
         service.registerPlugin(voiceBridge);
-        getLogger().info("Registered with the Simple Voice Chat API.");
+        getLogger().info("Registered with Simple Voice Chat. Run /tuffvoice in-game to pair a browser client.");
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!command.getName().equalsIgnoreCase("tuffvoice")) return false;
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("This command must be run in-game.");
+            return true;
+        }
+        if (!player.hasPermission("tuffvoice.use")) {
+            player.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
+            return true;
+        }
+        if (voiceBridge == null) {
+            player.sendMessage(ChatColor.RED + "Tuff Voice is not ready.");
+            return true;
+        }
+        try {
+            String code = voiceBridge.createPairing(player);
+            player.sendMessage(ChatColor.GREEN + "Tuff Voice pairing code: " + ChatColor.WHITE + ChatColor.BOLD + code);
+            player.sendMessage(ChatColor.GRAY + "Open https://tuff-voice.pages.dev/connect and enter this code within 5 minutes.");
+        } catch (IllegalStateException e) {
+            player.sendMessage(ChatColor.RED + e.getMessage());
+        }
+        return true;
     }
 
     @Override
     public void onDisable() {
-        if (voiceBridge != null) {
-            voiceBridge.shutdown();
-        }
+        if (voiceBridge != null) voiceBridge.shutdown();
     }
 }

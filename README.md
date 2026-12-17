@@ -15,7 +15,7 @@ Cross-platform proximity voice companion for Tuff SMP Season 1. Java players kee
 ## Architecture
 
 1. Java players continue using the Simple Voice Chat mod.
-2. A Bedrock player runs `/tuffvoice` and receives a one-use six-digit code.
+2. A Bedrock player runs `/voice` and receives a one-use six-digit code.
 3. The Bedrock player opens the browser page and grants microphone permission.
 4. The Paper plugin registers an `AudioSender` and a `PlayerAudioListener` for that player.
 5. The Cloudflare Worker relays Opus frames over authenticated WSS.

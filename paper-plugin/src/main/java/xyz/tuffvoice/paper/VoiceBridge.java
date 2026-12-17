@@ -1,8 +1,10 @@
 package xyz.tuffvoice.paper;
 
 import de.maxhenkel.voicechat.api.VoicechatApi;
+import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.audiosender.AudioSender;
 import de.maxhenkel.voicechat.api.audiochannel.EntityAudioChannel;
 import de.maxhenkel.voicechat.api.audiolistener.PlayerAudioListener;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
@@ -24,9 +26,13 @@ public final class VoiceBridge implements VoicechatPlugin {
     private final TuffVoicePlugin plugin;
     private final AtomicBoolean active = new AtomicBoolean(true);
     private final SecureRandom random = new SecureRandom();
-    private final Map<UUID, EntityAudioChannel> channels = new ConcurrentHashMap<>();
+    // Entity channels are retained only as a fallback for the Java-only dev simulator.
+    private final Map<UUID, EntityAudioChannel> devFallbackChannels = new ConcurrentHashMap<>();
+    private final Map<UUID, AudioSender> audioSenders = new ConcurrentHashMap<>();
+    private final Map<UUID, VoicechatConnection> voiceConnections = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> devPairings = ConcurrentHashMap.newKeySet();
     private volatile VoicechatServerApi api;
     private final VoiceGateway gateway;
 
@@ -55,29 +61,34 @@ public final class VoiceBridge implements VoicechatPlugin {
     }
 
     public CompletableFuture<String> createPairing(Player player) {
-        return createPairing(player, String.format("%06d", random.nextInt(1_000_000)));
+        return createPairing(player, String.format("%06d", random.nextInt(1_000_000)), false);
     }
 
     public CompletableFuture<String> createDevPairing(Player player) {
-        return createPairing(player, "32342");
+        return createPairing(player, "32342", true);
     }
 
-    private CompletableFuture<String> createPairing(Player player, String code) {
+    private CompletableFuture<String> createPairing(Player player, String code, boolean dev) {
         VoicechatServerApi serverApi = api;
         if (serverApi == null) throw new IllegalStateException("Simple Voice Chat is not ready.");
         if (!gateway.isConnected()) throw new IllegalStateException("Tuff Voice gateway is not connected.");
 
         UUID uuid = player.getUniqueId();
         removePlayer(uuid);
+        if (dev) devPairings.add(uuid);
 
-        // Bedrock clients do not establish a native Simple Voice Chat connection.
-        // An entity audio channel lets the server inject their Opus frames into SVC
-        // at the Bedrock player's real position without pretending they are an SVC client.
-        EntityAudioChannel channel = serverApi.createEntityAudioChannel(UUID.randomUUID(), serverApi.fromServerPlayer(player));
-        if (channel == null) {
-            throw new IllegalStateException("Simple Voice Chat could not create an audio channel for this player.");
+        // Real Bedrock players are represented by their actual Paper/Geyser player UUID.
+        // AudioSender makes the browser microphone behave like that player's SVC microphone,
+        // so SVC can apply normal proximity, world, mute and group rules.
+        if (dev) {
+            EntityAudioChannel fallback = serverApi.createEntityAudioChannel(
+                    UUID.randomUUID(), serverApi.fromServerPlayer(player));
+            if (fallback == null) {
+                throw new IllegalStateException("Simple Voice Chat could not create the development audio channel.");
+            }
+            fallback.setDistance((float) serverApi.getVoiceChatDistance());
+            devFallbackChannels.put(uuid, fallback);
         }
-        channel.setDistance((float) serverApi.getVoiceChatDistance());
 
         PlayerAudioListener listener = serverApi.playerAudioListenerBuilder()
                 .setPlayer(uuid)
@@ -85,11 +96,11 @@ public final class VoiceBridge implements VoicechatPlugin {
                 .build();
 
         if (!serverApi.registerAudioListener(listener)) {
-            channel.flush();
-            throw new IllegalStateException("Could not register the Bedrock audio listener.");
+            EntityAudioChannel fallback = devFallbackChannels.remove(uuid);
+            if (fallback != null) fallback.flush();
+            devPairings.remove(uuid);
+            throw new IllegalStateException("Could not register the voice audio listener.");
         }
-
-        channels.put(uuid, channel);
         listeners.put(uuid, listener);
 
         CompletableFuture<String> result = new CompletableFuture<>();
@@ -130,16 +141,52 @@ public final class VoiceBridge implements VoicechatPlugin {
         UUID target = getUuid(buffer);
         byte[] opus = new byte[buffer.remaining()];
         buffer.get(opus);
-        EntityAudioChannel channel = channels.get(target);
-        if (channel != null && !channel.isClosed()) {
-            channel.send(opus);
+
+        AudioSender sender = audioSenders.get(target);
+        if (sender != null && sender.canSend()) {
+            sender.send(opus);
+            return;
         }
+
+        // The dev command is run by a Java player who already has the SVC mod.
+        // SVC's AudioSender deliberately refuses players with the mod installed,
+        // so the dev-only fallback tests the browser-to-server audio transport.
+        EntityAudioChannel fallback = devFallbackChannels.get(target);
+        if (fallback != null && !fallback.isClosed()) fallback.send(opus);
     }
 
     public void onBrowserConnected(UUID uuid) {
-        BukkitTask timeout = pairingTimeouts.remove(uuid);
-        if (timeout != null) timeout.cancel();
-        onBrowserMicStatus(uuid, "connecting");
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            BukkitTask timeout = pairingTimeouts.remove(uuid);
+            if (timeout != null) timeout.cancel();
+
+            VoicechatServerApi serverApi = api;
+            if (serverApi == null) return;
+            VoicechatConnection connection = serverApi.getConnectionOf(uuid);
+            if (connection == null) {
+                plugin.getLogger().warning("No Simple Voice Chat connection exists for paired player " + uuid);
+                plugin.updateMicStatus(uuid, "offline");
+                return;
+            }
+
+            // This is supported for players without the SVC client mod (including Geyser
+            // Bedrock players). It makes them visible to SVC's player and group systems.
+            if (!connection.isInstalled()) {
+                connection.setConnected(true);
+                AudioSender sender = serverApi.createAudioSender(connection);
+                if (serverApi.registerAudioSender(sender)) {
+                    audioSenders.put(uuid, sender);
+                    voiceConnections.put(uuid, connection);
+                    plugin.getLogger().info("Registered browser microphone as native SVC audio sender for " + uuid);
+                } else {
+                    connection.setConnected(false);
+                    plugin.getLogger().warning("Could not register SVC AudioSender for " + uuid);
+                }
+            } else if (!devPairings.contains(uuid)) {
+                plugin.getLogger().warning("Paired player already has the SVC client mod; native browser sender is not available.");
+            }
+            plugin.updateMicStatus(uuid, "connecting");
+        });
     }
 
     public void onBrowserMicStatus(UUID uuid, String status) {
@@ -155,7 +202,7 @@ public final class VoiceBridge implements VoicechatPlugin {
 
     public void gatewayDisconnected() {
         Bukkit.getScheduler().runTask(plugin, () -> {
-            for (UUID uuid : channels.keySet()) {
+            for (UUID uuid : listeners.keySet()) {
                 plugin.updateMicStatus(uuid, "offline");
                 removePlayer(uuid);
             }
@@ -165,16 +212,28 @@ public final class VoiceBridge implements VoicechatPlugin {
     public void removePlayer(UUID uuid) {
         BukkitTask timeout = pairingTimeouts.remove(uuid);
         if (timeout != null) timeout.cancel();
+
         VoicechatServerApi serverApi = api;
-        EntityAudioChannel channel = channels.remove(uuid);
+        AudioSender sender = audioSenders.remove(uuid);
+        VoicechatConnection connection = voiceConnections.remove(uuid);
+        if (serverApi != null && sender != null) {
+            sender.reset();
+            serverApi.unregisterAudioSender(sender);
+        }
+        if (connection != null && !connection.isInstalled()) {
+            connection.setConnected(false);
+        }
+
+        EntityAudioChannel fallback = devFallbackChannels.remove(uuid);
+        if (fallback != null) fallback.flush();
         PlayerAudioListener listener = listeners.remove(uuid);
-        if (channel != null) channel.flush();
         if (serverApi != null && listener != null) serverApi.unregisterAudioListener(listener);
+        devPairings.remove(uuid);
     }
 
     public void shutdown() {
         active.set(false);
-        for (UUID uuid : channels.keySet()) removePlayer(uuid);
+        for (UUID uuid : listeners.keySet()) removePlayer(uuid);
         gateway.close();
         api = null;
     }

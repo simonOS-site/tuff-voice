@@ -217,8 +217,11 @@ public final class VoiceBridge implements VoicechatPlugin {
     public java.util.List<Group> listGroups() {
         VoicechatServerApi serverApi = api;
         if (serverApi == null) return java.util.List.of();
+
+        // Include groups created by native Simple Voice Chat as well as Tuff Voice.
+        // SVC owns the full registry, so this stays in sync with its group browser.
         return serverApi.getGroups().stream()
-                .filter(group -> groupOwners.containsKey(group.getId()))
+                .sorted(java.util.Comparator.comparing(Group::getName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
 

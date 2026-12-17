@@ -69,9 +69,30 @@ final class VoiceGateway implements WebSocket.Listener {
 
     @Override
     public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-        if (data.toString().contains("\"type\":\"ready\"")) plugin.getLogger().info("Tuff Voice gateway session ready.");
+        String message = data.toString();
+        if (message.contains("\"type\":\"ready\"")) plugin.getLogger().info("Tuff Voice gateway session ready.");
+        if (message.contains("\"type\":\"pair-registered\"")) plugin.getLogger().info("Tuff Voice pairing code registered.");
+        if (message.contains("\"type\":\"client-connected\"")) {
+            String value = extractUuid(message);
+            if (value != null) bridge.onBrowserConnected(UUID.fromString(value));
+        }
+        if (message.contains("\"type\":\"client-disconnected\"")) {
+            String value = extractUuid(message);
+            if (value != null) bridge.onBrowserDisconnected(UUID.fromString(value));
+        }
         webSocket.request(1);
         return null;
+    }
+
+    private String extractUuid(String message) {
+        String key = "\"uuid\":\"";
+        int start = message.indexOf(key);
+        if (start < 0) return null;
+        start += key.length();
+        int end = message.indexOf('"', start);
+        if (end < 0) return null;
+        String value = message.substring(start, end);
+        return value.matches("[0-9a-fA-F-]{36}") ? value : null;
     }
 
     @Override
@@ -88,6 +109,7 @@ final class VoiceGateway implements WebSocket.Listener {
         connected.set(false);
         socket = null;
         plugin.getLogger().warning("Tuff Voice gateway disconnected: " + reason);
+        bridge.gatewayDisconnected();
         return null;
     }
 
@@ -95,6 +117,7 @@ final class VoiceGateway implements WebSocket.Listener {
     public void onError(WebSocket webSocket, Throwable error) {
         connected.set(false);
         plugin.getLogger().severe("Tuff Voice gateway error: " + error.getMessage());
+        bridge.gatewayDisconnected();
     }
 
     void close() {

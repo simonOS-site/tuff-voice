@@ -65,7 +65,7 @@ public final class VoiceBridge implements VoicechatPlugin {
         // Bedrock clients do not establish a native Simple Voice Chat connection.
         // An entity audio channel lets the server inject their Opus frames into SVC
         // at the Bedrock player's real position without pretending they are an SVC client.
-        EntityAudioChannel channel = serverApi.createEntityAudioChannel(UUID.randomUUID(), player);
+        EntityAudioChannel channel = serverApi.createEntityAudioChannel(UUID.randomUUID(), serverApi.fromServerPlayer(player));
         if (channel == null) {
             throw new IllegalStateException("Simple Voice Chat could not create an audio channel for this player.");
         }

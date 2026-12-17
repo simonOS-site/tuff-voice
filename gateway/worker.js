@@ -38,7 +38,7 @@ export class VoiceRoom {
 
     if (role === "client") {
       const code = (url.searchParams.get("code") || "").trim();
-      if (!(code === "32342" || /^\\d{6}$/.test(code))) return new Response("Invalid pairing code", { status: 400 });
+      if (!(code === "32342" || /^\d{6}$/.test(code))) return new Response("Invalid pairing code", { status: 400 });
       const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
       const rateKey = "attempts:" + clientIp;
       const now = Date.now();
@@ -100,7 +100,7 @@ export class VoiceRoom {
         let data;
         try { data = JSON.parse(message); } catch { return; }
         if (data.type === "pair" && typeof data.code === "string" &&
-            (data.code === "32342" || /^\\d{6}$/.test(data.code)) && typeof data.uuid === "string" &&
+            (data.code === "32342" || /^\d{6}$/.test(data.code)) && typeof data.uuid === "string" &&
             /^[0-9a-fA-F-]{36}$/.test(data.uuid)) {
           const ttl = Math.max(30, Math.min(600, Number(data.ttlSeconds) || 300));
           await this.state.storage.put("pair:" + data.code, {

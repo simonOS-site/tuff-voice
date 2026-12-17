@@ -5,12 +5,17 @@ api-version: '26.3'
 softdepend:
   - voicechat
 commands:
-  tuffvoice:
+  bsv:
+    description: Show Bedrock Simple Voice / Tuff Voice help
+    usage: /bsv help
+    permission: tuffvoice.use
+  voice:
     description: Generate a one-time Tuff Voice browser pairing code
-    usage: /tuffvoice
+    usage: /voice
+    aliases: [tuffvoice]
     permission: tuffvoice.use
 permissions:
   tuffvoice.use:
-    description: Allows a player to pair a browser voice client
+    description: Allows a player to use Tuff Voice
     default: true
 description: Cross-platform proximity voice bridge for Tuff SMP

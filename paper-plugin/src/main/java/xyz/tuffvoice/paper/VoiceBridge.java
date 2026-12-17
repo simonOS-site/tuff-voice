@@ -66,6 +66,7 @@ public final class VoiceBridge implements VoicechatPlugin {
 
         AudioSender sender = serverApi.createAudioSender(connection);
         if (!serverApi.registerAudioSender(sender)) {
+            connection.setConnected(false);
             throw new IllegalStateException("Could not register browser microphone. This player may already have a voice client connected.");
         }
 
@@ -76,6 +77,7 @@ public final class VoiceBridge implements VoicechatPlugin {
 
         if (!serverApi.registerAudioListener(listener)) {
             serverApi.unregisterAudioSender(sender);
+            connection.setConnected(false);
             throw new IllegalStateException("Could not register the browser audio listener.");
         }
 

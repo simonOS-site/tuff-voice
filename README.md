@@ -1,52 +1,54 @@
 # Tuff Voice
 
-Cross-platform proximity voice companion for Tuff SMP. The goal is to keep Simple Voice Chat for Java players and provide a browser client for Bedrock players, with a server-side bridge between them.
+Cross-platform proximity voice companion for Tuff SMP Season 1. Java players keep Simple Voice Chat; Bedrock players use a browser microphone client paired to their Minecraft identity.
 
-> **Status: foundation / development.** The website and project structure are initialized. Cross-platform audio is not yet production-ready and must not be advertised as working until the relay, authentication, and Paper/Simple Voice Chat bridge have been implemented and tested.
+> **Status: prototype.** The Pages site and Cloudflare Worker gateway are deployed. The Paper plugin and browser audio path are implemented in the repository but have not yet passed a build and end-to-end test on MineKeep. Do not install it on the live SMP yet.
 
-## Project layout
+## Components
 
-- `web/` — Cloudflare Pages static website.
-- `paper-plugin/` — Paper plugin and Simple Voice Chat API integration.
-- `protocol/` — shared message protocol notes.
-- `docs/` — deployment and testing notes.
+- `web/` — Cloudflare Pages website and browser voice client.
+- `gateway/` — Cloudflare Worker + SQLite Durable Object WebSocket relay.
+- `paper-plugin/` — Paper plugin using the Simple Voice Chat API.
+- `protocol/` — packet framing notes.
+- `docs/` — build, deployment and test instructions.
 
-## Planned architecture
+## Architecture
 
 1. Java players continue using the Simple Voice Chat mod.
-2. Bedrock players open the Tuff Voice website.
-3. The Paper plugin publishes authenticated player presence and Java microphone frames to a voice gateway.
-4. A voice gateway handles browser signalling and audio transport.
-5. The bridge routes audio in both directions while enforcing world and proximity checks.
+2. A Bedrock player runs `/tuffvoice` and receives a one-use six-digit code.
+3. The Bedrock player opens the browser page and grants microphone permission.
+4. The Paper plugin registers an `AudioSender` and a `PlayerAudioListener` for that player.
+5. The Cloudflare Worker relays Opus frames over authenticated WSS.
+6. Simple Voice Chat applies its normal proximity and world filtering to the browser player's audio.
 
-Cloudflare Pages hosts only the website. It is **not** the audio relay. A separate persistent gateway/media service is required for live audio; a static Pages deployment cannot relay real-time voice by itself.
+The website is hosted at [tuff-voice.pages.dev](https://tuff-voice.pages.dev). The gateway is deployed at `tuff-voice-gateway.salesian.workers.dev`. The Pages site does not relay audio; the Worker and Durable Object do.
 
-## Development requirements
+## Build target
 
-- Java 21
-- Gradle 8+
-- Paper API matching the server version
-- Simple Voice Chat server plugin and API
-- A separately hosted voice gateway with TLS/WSS and WebRTC media support
+- Paper 26.3
+- Java 25
+- Simple Voice Chat API 2.6.27
 
-## Current deployment
+The GitHub Actions workflow `.github/workflows/paper-build.yml` builds the plugin and publishes a JAR artifact when the workflow runs.
 
-The Pages project is intended to be `tuff-voice.pages.dev`. The website currently provides project status and connection guidance only. Do not enter passwords or sensitive account information into this development site.
+## Secrets
 
-## Safety and privacy
+The gateway uses the Cloudflare Worker secret `SERVER_SECRET`. The matching value belongs only in the Paper plugin's private `plugins/TuffVoice/config.yml`. Never commit it, put it in browser JavaScript, or post it in Discord.
 
-- Never expose a player's IP address or voice session token in the browser UI.
-- Use short-lived pairing tokens; never trust a Minecraft username as proof of identity.
-- Require explicit microphone permission and a visible mute/disconnect control.
-- Do not record or store voice audio.
-- Enforce proximity and same-world checks on the server, not only in the browser.
-- Use TLS/WSS and validate every gateway message.
+## Privacy and safety
 
-## Next milestones
+- Voice audio is relayed live and is not intentionally stored.
+- Pairing codes expire after five minutes and are consumed once.
+- Browser microphone access requires explicit browser permission.
+- The browser client has mute and disconnect controls.
+- The Paper plugin removes the audio sender when the browser disconnects or the pairing expires.
+- Proximity filtering is delegated to Simple Voice Chat on the server.
 
-- [ ] Confirm the MineKeep server can make outbound secure WebSocket connections.
-- [ ] Implement short-lived, one-time pairing authenticated by the Paper plugin.
-- [ ] Complete Java-to-browser and browser-to-Java Opus/PCM routing.
-- [ ] Add a persistent gateway and WebRTC media transport.
-- [ ] Test with Java and Bedrock clients in separate worlds, at range boundaries, and after reconnects.
-- [ ] Publish a tested plugin JAR and deployment guide.
+## Current remaining work
+
+- [ ] Confirm the Paper plugin builds successfully.
+- [ ] Verify the gateway health endpoint from an external client.
+- [ ] Configure the private gateway secret in MineKeep.
+- [ ] Test Java-to-Bedrock and Bedrock-to-Java audio with two test accounts.
+- [ ] Test mute, disconnect, reconnect, distance boundaries and world changes.
+- [ ] Only then consider installing it on the live SMP.

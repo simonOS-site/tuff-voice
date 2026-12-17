@@ -1,0 +1,13 @@
+# Tuff Voice gateway settings.
+# Do not put a long-lived secret in this file. Pairing uses short-lived tokens.
+gateway:
+  url: "wss://gateway.example.invalid"
+  enabled: false
+
+proximity:
+  distance: 48.0
+  same-world-only: true
+
+privacy:
+  store-audio: false
+  require-explicit-microphone-consent: true

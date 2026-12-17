@@ -77,7 +77,7 @@ export class VoiceRoom {
       }
 
       const bytes = this.toBytes(message);
-      if (bytes.length < 32) return;
+      if (bytes.length < 32 || bytes.length > 4112) return;
       const target = this.bytesToUuid(bytes, 0);
       const outgoing = bytes.slice(16);
       for (const peer of this.state.getWebSockets("client")) {
@@ -103,6 +103,18 @@ export class VoiceRoom {
   }
 
   webSocketClose(socket) {
+    const attachment = socket.deserializeAttachment() || {};
+    if (attachment.role === "client" && attachment.uuid) {
+      const backend = this.state.getWebSockets("server")[0];
+      if (backend) {
+        try { backend.send(JSON.stringify({ type: "client-disconnected", uuid: attachment.uuid })); } catch {}
+      }
+    }
+    if (attachment.role === "server") {
+      for (const peer of this.state.getWebSockets("client")) {
+        try { peer.close(1011, "Minecraft server disconnected"); } catch {}
+      }
+    }
     try { socket.close(); } catch {}
   }
 

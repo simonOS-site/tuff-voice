@@ -8,7 +8,10 @@ import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class VoiceGateway implements WebSocket.Listener {
@@ -16,6 +19,7 @@ final class VoiceGateway implements WebSocket.Listener {
     private final VoiceBridge bridge;
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private volatile WebSocket socket;
+    private final Map<String, CompletableFuture<Void>> pendingPairs = new ConcurrentHashMap<>();
 
     VoiceGateway(TuffVoicePlugin plugin, VoiceBridge bridge) {
         this.plugin = plugin;
@@ -51,11 +55,23 @@ final class VoiceGateway implements WebSocket.Listener {
 
     boolean isConnected() { return connected.get(); }
 
-    void registerPair(String code, UUID uuid) {
+    CompletableFuture<Void> registerPair(String code, UUID uuid) {
         WebSocket ws = socket;
-        if (ws == null || !connected.get()) throw new IllegalStateException("Gateway is not connected.");
+        if (ws == null || !connected.get()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Gateway is not connected."));
+        }
+        CompletableFuture<Void> confirmation = new CompletableFuture<>();
+        pendingPairs.put(code, confirmation);
         String json = "{\"type\":\"pair\",\"code\":\"" + code + "\",\"uuid\":\"" + uuid + "\",\"ttlSeconds\":300}";
-        ws.sendText(json, true);
+        ws.sendText(json, true).whenComplete((ignored, error) -> {
+            if (error != null) {
+                pendingPairs.remove(code, confirmation);
+                confirmation.completeExceptionally(error);
+            }
+        });
+        confirmation.orTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .whenComplete((ignored, error) -> pendingPairs.remove(code, confirmation));
+        return confirmation;
     }
 
     void sendBinary(byte[] data) {
@@ -75,7 +91,14 @@ final class VoiceGateway implements WebSocket.Listener {
     public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
         String message = data.toString();
         if (message.contains("\"type\":\"ready\"")) plugin.getLogger().info("Tuff Voice gateway session ready.");
-        if (message.contains("\"type\":\"pair-registered\"")) plugin.getLogger().info("Tuff Voice pairing code registered.");
+        if (message.contains("\"type\":\"pair-registered\"")) {
+            String code = extractCode(message);
+            if (code != null) {
+                CompletableFuture<Void> pending = pendingPairs.remove(code);
+                if (pending != null) pending.complete(null);
+            }
+            plugin.getLogger().info("Tuff Voice pairing code registered.");
+        }
         if (message.contains("\"type\":\"client-connected\"")) {
             String value = extractUuid(message);
             if (value != null) bridge.onBrowserConnected(UUID.fromString(value));
@@ -86,6 +109,17 @@ final class VoiceGateway implements WebSocket.Listener {
         }
         webSocket.request(1);
         return null;
+    }
+
+    private String extractCode(String message) {
+        String key = "\"code\":\"";
+        int start = message.indexOf(key);
+        if (start < 0) return null;
+        start += key.length();
+        int end = message.indexOf('"', start);
+        if (end < 0) return null;
+        String code = message.substring(start, end);
+        return code.matches("\\d{6}") ? code : null;
     }
 
     private String extractUuid(String message) {
@@ -112,6 +146,8 @@ final class VoiceGateway implements WebSocket.Listener {
     public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
         connected.set(false);
         socket = null;
+        pendingPairs.values().forEach(future -> future.completeExceptionally(new IllegalStateException("Gateway disconnected.")));
+        pendingPairs.clear();
         plugin.getLogger().warning("Tuff Voice gateway disconnected: " + reason);
         bridge.gatewayDisconnected();
         return null;
@@ -120,12 +156,16 @@ final class VoiceGateway implements WebSocket.Listener {
     @Override
     public void onError(WebSocket webSocket, Throwable error) {
         connected.set(false);
+        pendingPairs.values().forEach(future -> future.completeExceptionally(error));
+        pendingPairs.clear();
         plugin.getLogger().severe("Tuff Voice gateway error: " + error.getMessage());
         bridge.gatewayDisconnected();
     }
 
     void close() {
         connected.set(false);
+        pendingPairs.values().forEach(future -> future.completeExceptionally(new IllegalStateException("Plugin disabled.")));
+        pendingPairs.clear();
         WebSocket ws = socket;
         socket = null;
         if (ws != null) ws.sendClose(WebSocket.NORMAL_CLOSURE, "Plugin disabled");

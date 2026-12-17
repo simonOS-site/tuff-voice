@@ -1,0 +1,126 @@
+const ROOM_NAME = "tuff-smp";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") {
+      return Response.json({ ok: true, service: "Tuff Voice gateway" });
+    }
+    if (url.pathname === "/server") {
+      const expected = env.SERVER_SECRET;
+      const supplied = request.headers.get("Authorization") || "";
+      if (!expected || supplied !== "Bearer " + expected) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+    } else if (url.pathname !== "/connect") {
+      return new Response("Not found", { status: 404 });
+    }
+
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("WebSocket upgrade required", { status: 426 });
+    }
+
+    const id = env.VOICE_ROOM.idFromName(ROOM_NAME);
+    return env.VOICE_ROOM.get(id).fetch(request);
+  }
+};
+
+export class VoiceRoom {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const role = url.pathname === "/server" ? "server" : "client";
+    let attachment = { role };
+
+    if (role === "client") {
+      const code = (url.searchParams.get("code") || "").trim();
+      if (!/^\d{6}$/.test(code)) return new Response("Invalid pairing code", { status: 400 });
+      const record = await this.state.storage.get("pair:" + code);
+      if (!record || record.expiresAt < Date.now()) {
+        await this.state.storage.delete("pair:" + code);
+        return new Response("Pairing code expired or invalid", { status: 410 });
+      }
+      await this.state.storage.delete("pair:" + code);
+      attachment.uuid = record.uuid;
+    }
+
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.state.acceptWebSocket(server, [role]);
+    server.serializeAttachment(attachment);
+    server.send(JSON.stringify({ type: "ready", role, uuid: attachment.uuid || null }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(socket, message) {
+    const attachment = socket.deserializeAttachment() || {};
+    if (attachment.role === "server") {
+      if (typeof message === "string") {
+        let data;
+        try { data = JSON.parse(message); } catch { return; }
+        if (data.type === "pair" && typeof data.code === "string" &&
+            /^\d{6}$/.test(data.code) && typeof data.uuid === "string" &&
+            /^[0-9a-fA-F-]{36}$/.test(data.uuid)) {
+          const ttl = Math.max(30, Math.min(600, Number(data.ttlSeconds) || 300));
+          await this.state.storage.put("pair:" + data.code, {
+            uuid: data.uuid.toLowerCase(),
+            expiresAt: Date.now() + ttl * 1000
+          });
+          socket.send(JSON.stringify({ type: "pair-registered", code: data.code }));
+        }
+        return;
+      }
+
+      const bytes = this.toBytes(message);
+      if (bytes.length < 32) return;
+      const target = this.bytesToUuid(bytes, 0);
+      const outgoing = bytes.slice(16);
+      for (const peer of this.state.getWebSockets("client")) {
+        const peerInfo = peer.deserializeAttachment() || {};
+        if (peerInfo.uuid === target) {
+          try { peer.send(outgoing); } catch {}
+        }
+      }
+      return;
+    }
+
+    if (attachment.role === "client" && typeof message !== "string") {
+      const server = this.state.getWebSockets("server")[0];
+      if (!server || !attachment.uuid) return;
+      const payload = this.toBytes(message);
+      if (payload.length === 0 || payload.length > 4096) return;
+      const uuid = this.uuidToBytes(attachment.uuid);
+      const frame = new Uint8Array(16 + payload.length);
+      frame.set(uuid, 0);
+      frame.set(payload, 16);
+      try { server.send(frame); } catch {}
+    }
+  }
+
+  webSocketClose(socket) {
+    try { socket.close(); } catch {}
+  }
+
+  toBytes(message) {
+    if (message instanceof ArrayBuffer) return new Uint8Array(message);
+    if (ArrayBuffer.isView(message)) return new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+    return new Uint8Array();
+  }
+
+  uuidToBytes(value) {
+    const hex = value.replace(/-/g, "");
+    const out = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+
+  bytesToUuid(bytes, offset) {
+    const h = Array.from(bytes.slice(offset, offset + 16), b => b.toString(16).padStart(2, "0")).join("");
+    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
+  }
+}

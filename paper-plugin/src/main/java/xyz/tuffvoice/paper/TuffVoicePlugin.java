@@ -102,6 +102,20 @@ public final class TuffVoicePlugin extends JavaPlugin {
                     player.sendMessage(voiceBridge.joinGroup(player, groupName) ? ChatColor.GREEN + "Joined " + groupName + "." : ChatColor.RED + "Group not found or voice connection unavailable. Use /voice group list.");
                     return true;
                 }
+                if (args[1].equalsIgnoreCase("request") && args.length >= 3) {
+                    String groupName = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
+                    player.sendMessage(voiceBridge.requestJoin(player, groupName) ? ChatColor.GREEN + "Join request sent to the group owner." : ChatColor.RED + "Could not request to join that group.");
+                    return true;
+                }
+                if ((args[1].equalsIgnoreCase("approve") || args[1].equalsIgnoreCase("reject")) && args.length >= 4) {
+                    Player target = getServer().getPlayerExact(args[2]);
+                    String groupName = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length));
+                    boolean approve = args[1].equalsIgnoreCase("approve");
+                    boolean done = target != null && voiceBridge.reviewJoinRequest(player, target, groupName, approve);
+                    player.sendMessage(done ? ChatColor.GREEN + (approve ? "Join request approved." : "Join request rejected.") : ChatColor.RED + "Could not process that request.");
+                    if (done && !approve) target.sendMessage(ChatColor.RED + "Your request to join " + groupName + " was declined.");
+                    return true;
+                }
                 if (args[1].equalsIgnoreCase("invite") && args.length >= 4) {
                     Player target = getServer().getPlayerExact(args[2]);
                     String groupName = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length));
@@ -141,6 +155,8 @@ public final class TuffVoicePlugin extends JavaPlugin {
                 player.sendMessage(ChatColor.WHITE + "/voice group create <name>");
                 player.sendMessage(ChatColor.WHITE + "/voice group join <name>");
                 player.sendMessage(ChatColor.WHITE + "/voice group invite <player> <group>");
+                player.sendMessage(ChatColor.WHITE + "/voice group request <group>");
+                player.sendMessage(ChatColor.WHITE + "/voice group approve | reject <player> <group>");
                 player.sendMessage(ChatColor.WHITE + "/voice group accept | decline");
                 player.sendMessage(ChatColor.WHITE + "/voice group leave");
                 player.sendMessage(ChatColor.WHITE + "/voice group kick <player> <group>");

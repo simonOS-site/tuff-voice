@@ -106,7 +106,11 @@ public final class TuffVoicePlugin extends JavaPlugin {
                     Player target = getServer().getPlayerExact(args[2]);
                     String groupName = String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length));
                     if (target == null) player.sendMessage(ChatColor.RED + "That player is not online.");
-                    else player.sendMessage(voiceBridge.invite(player, target, groupName) ? ChatColor.GREEN + "Invitation sent to " + target.getName() + "." : ChatColor.RED + "Could not invite them. You must own that group.");
+                    else if (voiceBridge.invite(player, target, groupName)) {
+                        player.sendMessage(ChatColor.GREEN + "Invitation sent to " + target.getName() + ".");
+                        target.sendMessage(ChatColor.GOLD + player.getName() + " invited you to voice group " + groupName + ".");
+                        target.sendMessage(ChatColor.YELLOW + "Use /voice group accept or /voice group decline.");
+                    } else player.sendMessage(ChatColor.RED + "Could not invite them. You must own that group.");
                     return true;
                 }
                 if (args.length == 2 && args[1].equalsIgnoreCase("accept")) {

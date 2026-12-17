@@ -24,6 +24,10 @@ final class VoiceGateway implements WebSocket.Listener {
 
     void connect() {
         FileConfiguration config = plugin.getConfig();
+        if (!config.getBoolean("gateway.enabled", false)) {
+            plugin.getLogger().info("Tuff Voice gateway disabled in config.");
+            return;
+        }
         String endpoint = config.getString("gateway.url", "");
         String secret = config.getString("gateway.server-secret", "");
         if (endpoint.isBlank() || secret.isBlank() || endpoint.contains("example.invalid") || endpoint.contains("REPLACE_WITH")) {

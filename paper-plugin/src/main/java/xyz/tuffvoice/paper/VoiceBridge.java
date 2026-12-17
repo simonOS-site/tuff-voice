@@ -3,9 +3,8 @@ package xyz.tuffvoice.paper;
 import de.maxhenkel.voicechat.api.VoicechatApi;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
-import de.maxhenkel.voicechat.api.VoicechatConnection;
+import de.maxhenkel.voicechat.api.audiochannel.EntityAudioChannel;
 import de.maxhenkel.voicechat.api.audiolistener.PlayerAudioListener;
-import de.maxhenkel.voicechat.api.audiosender.AudioSender;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.PlayerDisconnectedEvent;
 import de.maxhenkel.voicechat.api.packets.SoundPacket;
@@ -25,7 +24,7 @@ public final class VoiceBridge implements VoicechatPlugin {
     private final TuffVoicePlugin plugin;
     private final AtomicBoolean active = new AtomicBoolean(true);
     private final SecureRandom random = new SecureRandom();
-    private final Map<UUID, AudioSender> senders = new ConcurrentHashMap<>();
+    private final Map<UUID, EntityAudioChannel> channels = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private volatile VoicechatServerApi api;
@@ -63,16 +62,14 @@ public final class VoiceBridge implements VoicechatPlugin {
         UUID uuid = player.getUniqueId();
         removePlayer(uuid);
 
-        VoicechatConnection connection = serverApi.getConnectionOf(uuid);
-        if (connection == null) throw new IllegalStateException("No Simple Voice Chat connection exists for this player yet.");
-        if (connection.isInstalled()) throw new IllegalStateException("Java players should use the Simple Voice Chat mod. Tuff Voice browser pairing is for Bedrock players.");
-        connection.setConnected(true);
-
-        AudioSender sender = serverApi.createAudioSender(connection);
-        if (!serverApi.registerAudioSender(sender)) {
-            connection.setConnected(false);
-            throw new IllegalStateException("Could not register browser microphone. This player may already have a voice client connected.");
+        // Bedrock clients do not establish a native Simple Voice Chat connection.
+        // An entity audio channel lets the server inject their Opus frames into SVC
+        // at the Bedrock player's real position without pretending they are an SVC client.
+        EntityAudioChannel channel = serverApi.createEntityAudioChannel(UUID.randomUUID(), player);
+        if (channel == null) {
+            throw new IllegalStateException("Simple Voice Chat could not create an audio channel for this player.");
         }
+        channel.setDistance((float) serverApi.getVoiceChatDistance());
 
         PlayerAudioListener listener = serverApi.playerAudioListenerBuilder()
                 .setPlayer(uuid)
@@ -80,12 +77,11 @@ public final class VoiceBridge implements VoicechatPlugin {
                 .build();
 
         if (!serverApi.registerAudioListener(listener)) {
-            serverApi.unregisterAudioSender(sender);
-            connection.setConnected(false);
-            throw new IllegalStateException("Could not register the browser audio listener.");
+            channel.flush();
+            throw new IllegalStateException("Could not register the Bedrock audio listener.");
         }
 
-        senders.put(uuid, sender);
+        channels.put(uuid, channel);
         listeners.put(uuid, listener);
 
         String code = String.format("%06d", random.nextInt(1_000_000));
@@ -127,22 +123,35 @@ public final class VoiceBridge implements VoicechatPlugin {
         UUID target = getUuid(buffer);
         byte[] opus = new byte[buffer.remaining()];
         buffer.get(opus);
-        AudioSender sender = senders.get(target);
-        if (sender != null && sender.canSend()) sender.send(opus);
+        EntityAudioChannel channel = channels.get(target);
+        if (channel != null && !channel.isClosed()) {
+            channel.send(opus);
+        }
     }
 
     public void onBrowserConnected(UUID uuid) {
         BukkitTask timeout = pairingTimeouts.remove(uuid);
         if (timeout != null) timeout.cancel();
+        onBrowserMicStatus(uuid, "connecting");
+    }
+
+    public void onBrowserMicStatus(UUID uuid, String status) {
+        Bukkit.getScheduler().runTask(plugin, () -> plugin.updateMicStatus(uuid, status));
     }
 
     public void onBrowserDisconnected(UUID uuid) {
-        Bukkit.getScheduler().runTask(plugin, () -> removePlayer(uuid));
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            plugin.updateMicStatus(uuid, "offline");
+            removePlayer(uuid);
+        });
     }
 
     public void gatewayDisconnected() {
         Bukkit.getScheduler().runTask(plugin, () -> {
-            for (UUID uuid : senders.keySet()) removePlayer(uuid);
+            for (UUID uuid : channels.keySet()) {
+                plugin.updateMicStatus(uuid, "offline");
+                removePlayer(uuid);
+            }
         });
     }
 
@@ -150,19 +159,15 @@ public final class VoiceBridge implements VoicechatPlugin {
         BukkitTask timeout = pairingTimeouts.remove(uuid);
         if (timeout != null) timeout.cancel();
         VoicechatServerApi serverApi = api;
-        AudioSender sender = senders.remove(uuid);
+        EntityAudioChannel channel = channels.remove(uuid);
         PlayerAudioListener listener = listeners.remove(uuid);
-        if (serverApi != null) {
-            if (sender != null) serverApi.unregisterAudioSender(sender);
-            if (listener != null) serverApi.unregisterAudioListener(listener);
-            var connection = serverApi.getConnectionOf(uuid);
-            if (connection != null && !connection.isInstalled()) connection.setConnected(false);
-        }
+        if (channel != null) channel.flush();
+        if (serverApi != null && listener != null) serverApi.unregisterAudioListener(listener);
     }
 
     public void shutdown() {
         active.set(false);
-        for (UUID uuid : senders.keySet()) removePlayer(uuid);
+        for (UUID uuid : channels.keySet()) removePlayer(uuid);
         gateway.close();
         api = null;
     }

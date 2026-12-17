@@ -83,7 +83,7 @@ public final class TuffVoicePlugin extends JavaPlugin {
                 player.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
                 return true;
             }
-            if (args.length > 0 && args[0].equalsIgnoreCase("group")) {
+            if (args.length > 0 && (args[0].equalsIgnoreCase("group") || args[0].equalsIgnoreCase("groups"))) {
                 if (voiceBridge == null) { player.sendMessage(ChatColor.RED + "Tuff Voice is not ready."); return true; }
                 if (args.length == 1 || args[1].equalsIgnoreCase("list")) {
                     java.util.List<Group> groups = voiceBridge.listGroups();

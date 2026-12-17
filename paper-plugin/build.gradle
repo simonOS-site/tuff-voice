@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'xyz.tuffvoice'
-version = '0.1.0'
+version = '0.2.0'
 
 repositories {
     mavenCentral()
@@ -12,19 +12,19 @@ repositories {
 }
 
 dependencies {
-    compileOnly 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
-    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.0'
+    compileOnly 'io.papermc.paper:paper-api:26.3.build.+'
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.27'
 }
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.release = 21
+    options.release = 25
 }
 
 processResources {

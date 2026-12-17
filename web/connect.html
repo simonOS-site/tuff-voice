@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101713">
+  <title>Connect | Tuff Voice</title>
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    .connect-panel{max-width:560px;padding:28px;border:1px solid var(--line);border-radius:16px;background:#121a15}
+    .connect-panel input{width:100%;padding:14px;margin:10px 0;background:#0b100d;border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:20px;letter-spacing:5px;text-align:center}
+    .connect-panel button{width:100%;padding:14px;border:0;border-radius:8px;background:var(--green);color:#102016;font-weight:700;cursor:pointer;margin-top:10px}
+    .connect-panel button:disabled{opacity:.45;cursor:not-allowed}
+    .status{color:var(--muted);font-size:13px;line-height:1.6;min-height:42px}
+    .controls{display:flex;gap:10px}.controls button{flex:1}
+    .danger{background:#713b3b!important;color:white!important}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <nav class="nav"><a class="brand" href="/"><span class="brand-mark">T</span><span>TUFF<span class="muted">VOICE</span></span></a><span class="season">TUFF SMP · SEASON I</span></nav>
+    <section class="hero">
+      <div class="eyebrow"><span class="pulse"></span> BEDROCK VOICE CLIENT</div>
+      <h1>Join the<br><span>conversation.</span></h1>
+      <p class="lead">Enter the one-time code shown by <code>/tuffvoice</code> in Tuff SMP. Your browser will ask before using your microphone.</p>
+      <div class="connect-panel">
+        <label class="label" for="pairCode">PAIRING CODE</label>
+        <input id="pairCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+        <p id="status" class="status" role="status">Waiting for a pairing code.</p>
+        <button id="connect" type="button">Connect voice</button>
+        <div class="controls">
+          <button id="mute" type="button" disabled>Mute mic</button>
+          <button id="disconnect" class="danger" type="button" disabled>Disconnect</button>
+        </div>
+        <p class="fineprint">Audio is relayed live and is not recorded by Tuff Voice. You can mute or disconnect at any time.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/connect.js" defer></script>
+</body>
+</html>

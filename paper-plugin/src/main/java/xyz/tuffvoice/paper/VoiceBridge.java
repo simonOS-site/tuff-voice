@@ -61,6 +61,8 @@ public final class VoiceBridge implements VoicechatPlugin {
 
         VoicechatConnection connection = serverApi.getConnectionOf(uuid);
         if (connection == null) throw new IllegalStateException("No Simple Voice Chat connection exists for this player yet.");
+        if (connection.isInstalled()) throw new IllegalStateException("Java players should use the Simple Voice Chat mod. Tuff Voice browser pairing is for Bedrock players.");
+        connection.setConnected(true);
 
         AudioSender sender = serverApi.createAudioSender(connection);
         if (!serverApi.registerAudioSender(sender)) {
@@ -113,6 +115,8 @@ public final class VoiceBridge implements VoicechatPlugin {
         if (serverApi != null) {
             if (sender != null) serverApi.unregisterAudioSender(sender);
             if (listener != null) serverApi.unregisterAudioListener(listener);
+            var connection = serverApi.getConnectionOf(uuid);
+            if (connection != null && !connection.isInstalled()) connection.setConnected(false);
         }
     }
 

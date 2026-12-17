@@ -1,0 +1,7 @@
+name: TuffVoice
+version: '${version}'
+main: xyz.tuffvoice.paper.TuffVoicePlugin
+api-version: '1.21'
+softdepend:
+  - voicechat
+description: Cross-platform proximity voice bridge for Tuff SMP

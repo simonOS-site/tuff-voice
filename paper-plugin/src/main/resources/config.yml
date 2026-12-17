@@ -1,5 +1,5 @@
 gateway:
-  url: "wss://REPLACE_WITH_TUFF_VOICE_WORKER.workers.dev"
+  url: "wss://tuff-voice-gateway.salesian.workers.dev"
   server-secret: ""
   enabled: false
 

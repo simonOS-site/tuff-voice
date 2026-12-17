@@ -2,7 +2,7 @@
 
 Cross-platform proximity voice companion for Tuff SMP Season 1. Java players keep Simple Voice Chat; Bedrock players use a browser microphone client paired to their Minecraft identity.
 
-> **Status: prototype.** The Pages site and Cloudflare Worker gateway are deployed. The Paper plugin and browser audio path are implemented in the repository but have not yet passed a build and end-to-end test on MineKeep. Do not install it on the live SMP yet.
+> **Status: unverified prototype.** The Pages site is published. The Worker gateway deployment has not been independently verified, and the Paper plugin has not yet passed a confirmed build or an end-to-end test on MineKeep. Do not install it on the live SMP yet.
 
 ## Components
 
@@ -21,7 +21,7 @@ Cross-platform proximity voice companion for Tuff SMP Season 1. Java players kee
 5. The Cloudflare Worker relays Opus frames over authenticated WSS.
 6. Simple Voice Chat applies its normal proximity and world filtering to the browser player's audio.
 
-The website is hosted at [tuff-voice.pages.dev](https://tuff-voice.pages.dev). The gateway is deployed at `tuff-voice-gateway.salesian.workers.dev`. The Pages site does not relay audio; the Worker and Durable Object do.
+The website is hosted at [tuff-voice.pages.dev](https://tuff-voice.pages.dev). The configured gateway hostname is `tuff-voice-gateway.salesian.workers.dev`; deployment and secret configuration still need verification. The Pages site does not relay audio; the Worker and Durable Object do.
 
 ## Build target
 

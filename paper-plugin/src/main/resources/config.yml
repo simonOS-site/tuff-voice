@@ -1,7 +1,6 @@
-# Tuff Voice gateway settings.
-# Do not put a long-lived secret in this file. Pairing uses short-lived tokens.
 gateway:
-  url: "wss://gateway.example.invalid"
+  url: "wss://REPLACE_WITH_TUFF_VOICE_WORKER.workers.dev"
+  server-secret: ""
   enabled: false
 
 proximity:

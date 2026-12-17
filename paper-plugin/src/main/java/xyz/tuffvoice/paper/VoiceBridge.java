@@ -29,7 +29,6 @@ public final class VoiceBridge implements VoicechatPlugin {
     // Entity channels are retained only as a fallback for the Java-only dev simulator.
     private final Map<UUID, EntityAudioChannel> devFallbackChannels = new ConcurrentHashMap<>();
     private final Map<UUID, AudioSender> audioSenders = new ConcurrentHashMap<>();
-    private final Map<UUID, VoicechatConnection> voiceConnections = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> devPairings = ConcurrentHashMap.newKeySet();
@@ -157,9 +156,6 @@ public final class VoiceBridge implements VoicechatPlugin {
 
     public void onBrowserConnected(UUID uuid) {
         Bukkit.getScheduler().runTask(plugin, () -> {
-            BukkitTask timeout = pairingTimeouts.remove(uuid);
-            if (timeout != null) timeout.cancel();
-
             VoicechatServerApi serverApi = api;
             if (serverApi == null) return;
             VoicechatConnection connection = serverApi.getConnectionOf(uuid);
@@ -168,6 +164,8 @@ public final class VoiceBridge implements VoicechatPlugin {
                 plugin.updateMicStatus(uuid, "offline");
                 return;
             }
+            BukkitTask timeout = pairingTimeouts.remove(uuid);
+            if (timeout != null) timeout.cancel();
 
             // This is supported for players without the SVC client mod (including Geyser
             // Bedrock players). It makes them visible to SVC's player and group systems.
@@ -176,7 +174,6 @@ public final class VoiceBridge implements VoicechatPlugin {
                 AudioSender sender = serverApi.createAudioSender(connection);
                 if (serverApi.registerAudioSender(sender)) {
                     audioSenders.put(uuid, sender);
-                    voiceConnections.put(uuid, connection);
                     plugin.getLogger().info("Registered browser microphone as native SVC audio sender for " + uuid);
                 } else {
                     connection.setConnected(false);
@@ -190,7 +187,17 @@ public final class VoiceBridge implements VoicechatPlugin {
     }
 
     public void onBrowserMicStatus(UUID uuid, String status) {
-        Bukkit.getScheduler().runTask(plugin, () -> plugin.updateMicStatus(uuid, status));
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            VoicechatServerApi serverApi = api;
+            if (serverApi != null && ("live".equals(status) || "muted".equals(status))) {
+                // Connection handles must not be retained after the API call.
+                VoicechatConnection connection = serverApi.getConnectionOf(uuid);
+                if (connection != null && !connection.isInstalled()) {
+                    connection.setMuted("muted".equals(status));
+                }
+            }
+            plugin.updateMicStatus(uuid, status);
+        });
     }
 
     public void onBrowserDisconnected(UUID uuid) {
@@ -215,13 +222,17 @@ public final class VoiceBridge implements VoicechatPlugin {
 
         VoicechatServerApi serverApi = api;
         AudioSender sender = audioSenders.remove(uuid);
-        VoicechatConnection connection = voiceConnections.remove(uuid);
         if (serverApi != null && sender != null) {
             sender.reset();
             serverApi.unregisterAudioSender(sender);
         }
-        if (connection != null && !connection.isInstalled()) {
-            connection.setConnected(false);
+        if (serverApi != null) {
+            // Fetch a fresh handle: SVC connection objects are short-lived API views.
+            VoicechatConnection connection = serverApi.getConnectionOf(uuid);
+            if (connection != null && !connection.isInstalled()) {
+                connection.setConnected(false);
+                connection.setMuted(false);
+            }
         }
 
         EntityAudioChannel fallback = devFallbackChannels.remove(uuid);

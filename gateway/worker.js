@@ -55,7 +55,7 @@ export class VoiceRoom {
           ? { count: attempts.count + 1, resetAt: attempts.resetAt }
           : { count: 1, resetAt: now + 60_000 };
         await this.state.storage.put(rateKey, next);
-        await this.state.storage.setAlarm?.(now + 60_000);
+        await this.state.storage.setAlarm(now + 60_000);
         await this.state.storage.delete("pair:" + code);
         return new Response("Pairing code expired or invalid", { status: 410 });
       }
@@ -77,6 +77,20 @@ export class VoiceRoom {
       }
     }
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async alarm() {
+    const now = Date.now();
+    const entries = await this.state.storage.list({ prefix: "attempts:" });
+    let nextAlarm = null;
+    for (const [key, value] of entries) {
+      if (!value || value.resetAt <= now) {
+        await this.state.storage.delete(key);
+      } else if (nextAlarm === null || value.resetAt < nextAlarm) {
+        nextAlarm = value.resetAt;
+      }
+    }
+    if (nextAlarm !== null) await this.state.storage.setAlarm(nextAlarm);
   }
 
   async webSocketMessage(socket, message) {

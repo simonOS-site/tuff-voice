@@ -33,6 +33,7 @@ public final class VoiceBridge implements VoicechatPlugin {
     private final Map<UUID, UUID> groupOwners = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> pendingInvites = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> pendingJoinRequests = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> mutedBrowserMics = ConcurrentHashMap.newKeySet();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private final java.util.Set<UUID> devPairings = ConcurrentHashMap.newKeySet();
@@ -142,6 +143,7 @@ public final class VoiceBridge implements VoicechatPlugin {
         if (!active.get() || frame == null || frame.length < 17 || frame.length > 4112) return;
         ByteBuffer buffer = ByteBuffer.wrap(frame);
         UUID target = getUuid(buffer);
+        if (mutedBrowserMics.contains(target)) return;
         byte[] opus = new byte[buffer.remaining()];
         buffer.get(opus);
 
@@ -193,6 +195,7 @@ public final class VoiceBridge implements VoicechatPlugin {
     public Group createGroup(Player owner, String groupName) {
         VoicechatServerApi serverApi = api;
         if (serverApi == null || groupName == null || groupName.isBlank() || groupName.length() > 32) return null;
+        if (findGroup(groupName.trim()) != null) return null;
         VoicechatConnection connection = serverApi.getConnectionOf(owner.getUniqueId());
         if (connection == null || !connection.isInstalled()) return null;
         try {
@@ -287,11 +290,14 @@ public final class VoiceBridge implements VoicechatPlugin {
         if (serverApi == null || group == null || target == null
                 || !owner.getUniqueId().equals(groupOwners.get(group.getId()))
                 || !group.getId().equals(pendingJoinRequests.get(target.getUniqueId()))) return false;
-        pendingJoinRequests.remove(target.getUniqueId());
-        if (!approve) return true;
+        if (!approve) {
+            pendingJoinRequests.remove(target.getUniqueId());
+            return true;
+        }
         VoicechatConnection connection = serverApi.getConnectionOf(target.getUniqueId());
         if (connection == null) return false;
         connection.setGroup(group);
+        pendingJoinRequests.remove(target.getUniqueId());
         target.sendMessage("§aYour request to join " + group.getName() + " was approved.");
         return true;
     }
@@ -335,13 +341,8 @@ public final class VoiceBridge implements VoicechatPlugin {
     public void onBrowserMicStatus(UUID uuid, String status) {
         Bukkit.getScheduler().runTask(plugin, () -> {
             VoicechatServerApi serverApi = api;
-            if (serverApi != null && ("live".equals(status) || "muted".equals(status))) {
-                // Connection handles must not be retained after the API call.
-                VoicechatConnection connection = serverApi.getConnectionOf(uuid);
-                if (connection != null && !connection.isInstalled()) {
-                    serverApi.setForceMuted(this, uuid, "muted".equals(status));
-                }
-            }
+            if ("muted".equals(status)) mutedBrowserMics.add(uuid);
+            else if ("live".equals(status)) mutedBrowserMics.remove(uuid);
             plugin.updateMicStatus(uuid, status);
         });
     }
@@ -375,11 +376,9 @@ public final class VoiceBridge implements VoicechatPlugin {
         if (serverApi != null) {
             // Fetch a fresh handle: SVC connection objects are short-lived API views.
             VoicechatConnection connection = serverApi.getConnectionOf(uuid);
-            if (connection != null && !connection.isInstalled()) {
-                connection.setConnected(false);
-                serverApi.setForceMuted(this, uuid, false);
-            }
+            if (connection != null && !connection.isInstalled()) connection.setConnected(false);
         }
+        mutedBrowserMics.remove(uuid);
 
         EntityAudioChannel fallback = devFallbackChannels.remove(uuid);
         if (fallback != null) fallback.flush();

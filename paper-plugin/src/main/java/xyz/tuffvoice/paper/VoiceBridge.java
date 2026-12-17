@@ -9,7 +9,9 @@ import de.maxhenkel.voicechat.api.audiosender.AudioSender;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.PlayerDisconnectedEvent;
 import de.maxhenkel.voicechat.api.packets.SoundPacket;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
@@ -24,6 +26,7 @@ public final class VoiceBridge implements VoicechatPlugin {
     private final SecureRandom random = new SecureRandom();
     private final Map<UUID, AudioSender> senders = new ConcurrentHashMap<>();
     private final Map<UUID, PlayerAudioListener> listeners = new ConcurrentHashMap<>();
+    private final Map<UUID, BukkitTask> pairingTimeouts = new ConcurrentHashMap<>();
     private volatile VoicechatServerApi api;
     private final VoiceGateway gateway;
 
@@ -86,6 +89,13 @@ public final class VoiceBridge implements VoicechatPlugin {
 
         String code = String.format("%06d", random.nextInt(1_000_000));
         gateway.registerPair(code, uuid);
+        pairingTimeouts.put(uuid, Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (pairingTimeouts.remove(uuid) != null) {
+                removePlayer(uuid);
+                Player online = Bukkit.getPlayer(uuid);
+                if (online != null) online.sendMessage("§cTuff Voice pairing expired. Run /tuffvoice again.");
+            }
+        }, 20L * 300));
         return code;
     }
 
@@ -110,7 +120,24 @@ public final class VoiceBridge implements VoicechatPlugin {
         if (sender != null && sender.canSend()) sender.send(opus);
     }
 
+    public void onBrowserConnected(UUID uuid) {
+        BukkitTask timeout = pairingTimeouts.remove(uuid);
+        if (timeout != null) timeout.cancel();
+    }
+
+    public void onBrowserDisconnected(UUID uuid) {
+        Bukkit.getScheduler().runTask(plugin, () -> removePlayer(uuid));
+    }
+
+    public void gatewayDisconnected() {
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            for (UUID uuid : senders.keySet()) removePlayer(uuid);
+        });
+    }
+
     public void removePlayer(UUID uuid) {
+        BukkitTask timeout = pairingTimeouts.remove(uuid);
+        if (timeout != null) timeout.cancel();
         VoicechatServerApi serverApi = api;
         AudioSender sender = senders.remove(uuid);
         PlayerAudioListener listener = listeners.remove(uuid);

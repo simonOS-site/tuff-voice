@@ -55,6 +55,14 @@ public final class VoiceBridge implements VoicechatPlugin {
     }
 
     public CompletableFuture<String> createPairing(Player player) {
+        return createPairing(player, String.format("%06d", random.nextInt(1_000_000)));
+    }
+
+    public CompletableFuture<String> createDevPairing(Player player) {
+        return createPairing(player, "32342");
+    }
+
+    private CompletableFuture<String> createPairing(Player player, String code) {
         VoicechatServerApi serverApi = api;
         if (serverApi == null) throw new IllegalStateException("Simple Voice Chat is not ready.");
         if (!gateway.isConnected()) throw new IllegalStateException("Tuff Voice gateway is not connected.");
@@ -84,7 +92,6 @@ public final class VoiceBridge implements VoicechatPlugin {
         channels.put(uuid, channel);
         listeners.put(uuid, listener);
 
-        String code = String.format("%06d", random.nextInt(1_000_000));
         CompletableFuture<String> result = new CompletableFuture<>();
         gateway.registerPair(code, uuid).whenComplete((ignored, error) ->
                 Bukkit.getScheduler().runTask(plugin, () -> {

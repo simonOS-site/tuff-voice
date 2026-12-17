@@ -10,3 +10,6 @@ proximity:
 privacy:
   store-audio: false
   require-explicit-microphone-consent: true
+
+dev-mode:
+  enabled: true

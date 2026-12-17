@@ -61,9 +61,18 @@ public final class TuffVoicePlugin extends JavaPlugin {
                 return true;
             }
             try {
-                String code = voiceBridge.createPairing(player);
-                player.sendMessage(ChatColor.GREEN + "Tuff Voice pairing code: " + ChatColor.WHITE + ChatColor.BOLD + code);
-                player.sendMessage(ChatColor.GRAY + "Open https://tuff-voice.pages.dev/connect and enter this code within 5 minutes.");
+                player.sendMessage(ChatColor.GRAY + "Registering a secure pairing code...");
+                voiceBridge.createPairing(player).whenComplete((code, error) ->
+                        getServer().getScheduler().runTask(this, () -> {
+                            if (!player.isOnline()) return;
+                            if (error != null) {
+                                Throwable cause = error.getCause() == null ? error : error.getCause();
+                                player.sendMessage(ChatColor.RED + cause.getMessage());
+                                return;
+                            }
+                            player.sendMessage(ChatColor.GREEN + "Tuff Voice pairing code: " + ChatColor.WHITE + ChatColor.BOLD + code);
+                            player.sendMessage(ChatColor.GRAY + "Open https://tuff-voice.pages.dev/connect and enter this code within 5 minutes.");
+                        }));
             } catch (IllegalStateException e) {
                 player.sendMessage(ChatColor.RED + e.getMessage());
             }

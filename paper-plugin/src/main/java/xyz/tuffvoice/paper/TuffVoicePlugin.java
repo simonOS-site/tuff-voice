@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TuffVoicePlugin extends JavaPlugin {
     private VoiceBridge voiceBridge;
     private final Map<UUID, String> originalTabNames = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> devTestPlayers = ConcurrentHashMap.newKeySet();
 
     @Override
     public void onEnable() {
@@ -50,7 +51,8 @@ public final class TuffVoicePlugin extends JavaPlugin {
             default -> "";
         };
         String base = originalTabNames.getOrDefault(uuid, player.getName());
-        player.setPlayerListName(base + icon);
+        String testTag = devTestPlayers.contains(uuid) ? ChatColor.LIGHT_PURPLE + " [BEDROCK TEST]" : "";
+        player.setPlayerListName(base + testTag + icon);
     }
 
     @Override
@@ -78,6 +80,36 @@ public final class TuffVoicePlugin extends JavaPlugin {
             }
             if (!player.hasPermission("tuffvoice.use")) {
                 player.sendMessage(ChatColor.RED + "You don't have permission to use Tuff Voice.");
+                return true;
+            }
+            if (args.length > 0 && args[0].equalsIgnoreCase("dev")) {
+                if (!getConfig().getBoolean("dev-mode.enabled", true) || !player.isOp()) {
+                    player.sendMessage(ChatColor.RED + "Development pairing is disabled or you are not an operator.");
+                    return true;
+                }
+                if (args.length != 2 || !args[1].equals("32342")) {
+                    player.sendMessage(ChatColor.YELLOW + "Usage: /voice dev 32342");
+                    return true;
+                }
+                if (voiceBridge == null) {
+                    player.sendMessage(ChatColor.RED + "Tuff Voice is not ready.");
+                    return true;
+                }
+                devTestPlayers.add(player.getUniqueId());
+                player.sendMessage(ChatColor.LIGHT_PURPLE + "Starting simulated Bedrock client pairing...");
+                voiceBridge.createDevPairing(player).whenComplete((code, error) ->
+                        getServer().getScheduler().runTask(this, () -> {
+                            if (!player.isOnline()) return;
+                            if (error != null) {
+                                devTestPlayers.remove(player.getUniqueId());
+                                Throwable cause = error.getCause() == null ? error : error.getCause();
+                                player.sendMessage(ChatColor.RED + cause.getMessage());
+                                return;
+                            }
+                            player.sendMessage(ChatColor.LIGHT_PURPLE + "DEV CODE: " + ChatColor.WHITE + ChatColor.BOLD + "32342");
+                            player.sendMessage(ChatColor.GRAY + "Open https://tuff-voice.pages.dev/connect and enter 32342.");
+                            player.sendMessage(ChatColor.GRAY + "Your tab-list name will be marked [BEDROCK TEST]. Use another Java player nearby to test incoming audio.");
+                        }));
                 return true;
             }
             if (args.length > 0 && args[0].equalsIgnoreCase("help")) {
@@ -122,6 +154,7 @@ public final class TuffVoicePlugin extends JavaPlugin {
         sender.sendMessage(ChatColor.GRAY + "Bedrock microphone status appears beside their name in the player list.");
         sender.sendMessage(ChatColor.GRAY + "Pairing codes expire after 5 minutes and can only be used once.");
         sender.sendMessage(ChatColor.GRAY + "Commands: /bsv help | /voice");
+        sender.sendMessage(ChatColor.DARK_PURPLE + "Operators: /voice dev 32342 (test browser as Bedrock)");
     }
 
     @Override

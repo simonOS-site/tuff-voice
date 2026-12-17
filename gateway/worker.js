@@ -54,6 +54,12 @@ export class VoiceRoom {
     this.state.acceptWebSocket(server, [role]);
     server.serializeAttachment(attachment);
     server.send(JSON.stringify({ type: "ready", role, uuid: attachment.uuid || null }));
+    if (role === "client") {
+      const backend = this.state.getWebSockets("server")[0];
+      if (backend) {
+        try { backend.send(JSON.stringify({ type: "client-connected", uuid: attachment.uuid })); } catch {}
+      }
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 

@@ -14,8 +14,7 @@ let silentGain = null;
 let muted = false;
 let timestamp = 0;
 let pendingSamples = [];
-const encodedQueue = [];
-let sendTimer = null;
+let nextPlaybackTime = 0;
 const decoders = new Map();
 
 function status(message) { statusNode.textContent = message; }
@@ -67,20 +66,18 @@ async function start() {
         encoder = new AudioEncoder({
           output: chunk => {
             if (!socket || socket.readyState !== WebSocket.OPEN || muted) return;
+            // Never build an audio backlog: stale voice is worse than a dropped frame.
+            if (socket.bufferedAmount > 96 * 1024) return;
             const data = new Uint8Array(chunk.byteLength);
             chunk.copyTo(data);
-            if (!muted) encodedQueue.push(data);
+            socket.send(data);
           },
           error: error => status("Audio encoder error: " + error.message)
         });
         encoder.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 1, bitrate: 24000 });
-        sendTimer = setInterval(() => {
-          if (!muted && socket && socket.readyState === WebSocket.OPEN && encodedQueue.length) {
-            socket.send(encodedQueue.shift());
-          }
-        }, 20);
         const source = context.createMediaStreamSource(stream);
-        processor = context.createScriptProcessor(4096, 1, 1);
+        // 1024 samples is about 21 ms at 48 kHz; 4096 added ~85 ms per capture callback.
+        processor = context.createScriptProcessor(1024, 1, 1);
         silentGain = context.createGain();
         silentGain.gain.value = 0;
         source.connect(processor);
@@ -145,7 +142,11 @@ function playFrame(frame) {
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.connect(context.destination);
-        source.start();
+        // Schedule packets in order with a tiny jitter cushion, never replay a stale backlog.
+        const now = context.currentTime;
+        if (nextPlaybackTime < now) nextPlaybackTime = now + 0.04;
+        source.start(nextPlaybackTime);
+        nextPlaybackTime += buffer.duration;
         audioData.close();
       },
       error: () => status("Incoming audio decode failed.")
@@ -168,8 +169,7 @@ function cleanupMedia() {
   for (const state of decoders.values()) { try { state.decoder.close(); } catch {} }
   decoders.clear();
   pendingSamples = [];
-  encodedQueue.length = 0;
-  if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+  nextPlaybackTime = 0;
   timestamp = 0;
 }
 
@@ -185,7 +185,7 @@ function disconnect() {
 connectButton.addEventListener("click", start);
 muteButton.addEventListener("click", () => {
   muted = !muted;
-  if (muted) { encodedQueue.length = 0; pendingSamples = []; }
+  if (muted) { pendingSamples = []; }
   sendMicStatus(muted ? "muted" : "live");
   muteButton.textContent = muted ? "Unmute mic" : "Mute mic";
   status(muted ? "Microphone muted." : "Microphone live.");
